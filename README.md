@@ -238,3 +238,14 @@ That's all folks.
 
 By[t]e{s}
  Weirdgyn
+
+## Board Setup constraints
+
+Defaults and collision margins come from Board Setup instead of fixed values:
+the via diameter and drill start from the currently selected via size (then the
+last via preset, then the board minimums), foreign track/via spacing uses the
+minimum copper clearance, drill-to-drill spacing uses the hole-to-hole
+constraint, and the distance to `Edge.Cuts` uses the copper-to-edge clearance.
+When a value is not exposed by the KiCad version, the earlier constants
+(0.35 mm, 0.5 mm, 0.5 mm) are used. Perimeter vias can therefore sit as close
+to the board edge as the board's own rules allow.

@@ -79,6 +79,7 @@ class ViaStitcherDialog(viastitcher_gui):
         self.area = None
         self.net = None
         self.config = {}
+        self._load_board_rules()
 
         self.getConfigLayer()
 
@@ -170,18 +171,21 @@ class ViaStitcherDialog(viastitcher_gui):
         # Get default Vias dimensions
         via_size = None
         via_drill = None
-        for via_dims in self.board.GetViasDimensionsList():
-            via_size = via_dims.m_Diameter
-            via_drill = via_dims.m_Drill
+        # Prefer the via dimensions currently selected in Board Setup.
+        design_settings = self.board.GetDesignSettings()
+        if hasattr(design_settings, "GetCurrentViaSize"):
+            via_size = design_settings.GetCurrentViaSize()
+        if hasattr(design_settings, "GetCurrentViaDrill"):
+            via_drill = design_settings.GetCurrentViaDrill()
 
-        # A new board may not have any custom via presets yet. In that case,
-        # use the dimensions currently selected in Board Setup.
+        # Otherwise use the last predefined via size, then the board minimums.
         if not via_size or not via_drill:
-            design_settings = self.board.GetDesignSettings()
-            if hasattr(design_settings, "GetCurrentViaSize"):
-                via_size = design_settings.GetCurrentViaSize()
-            if hasattr(design_settings, "GetCurrentViaDrill"):
-                via_drill = design_settings.GetCurrentViaDrill()
+            for via_dims in self.board.GetViasDimensionsList():
+                via_size = via_dims.m_Diameter
+                via_drill = via_dims.m_Drill
+        if not via_size or not via_drill:
+            via_size = getattr(design_settings, "m_ViasMinSize", 0)
+            via_drill = getattr(design_settings, "m_MinThroughDrill", 0)
 
         if not via_size or not via_drill:
             wx.MessageBox(
@@ -194,6 +198,26 @@ class ViaStitcherDialog(viastitcher_gui):
         self.m_txtViaDrillSize.SetValue("%.6f" % self.ToUserUnit(via_drill))
         self.overlappings = None
         self.initialized = True
+
+    def _load_board_rules(self):
+        """Take margins from Board Setup constraints instead of fixed values.
+
+        Falls back to the previous constants when the KiCad version does not
+        expose a setting.
+        """
+        ds = self.board.GetDesignSettings()
+
+        def rule(name, fallback_mm):
+            value = getattr(ds, name, None)
+            return int(value) if isinstance(value, (int, float)) and value > 0 \
+                else pcbnew.FromMM(fallback_mm)
+
+        # Minimum copper clearance: spacing kept to foreign tracks and vias.
+        self.safe_margin = rule("m_MinClearance", 0.35)
+        # Hole-to-hole: minimum wall between drills of neighbouring vias.
+        self.min_hole_dist = rule("m_HoleToHoleMin", 0.5)
+        # Copper-to-edge: minimum distance from copper to Edge.Cuts.
+        self.edge_clearance = rule("m_CopperEdgeClearance", 0.5)
 
     @staticmethod
     def _get_fill_style_index(defaults):
@@ -424,12 +448,12 @@ class ViaStitcherDialog(viastitcher_gui):
     def CheckOverlap(self, via):
         """Check if via overlaps or interfere with other items on the board."""
 
-        safe_margin = pcbnew.FromMM(0.35)
-        min_hole_dist = pcbnew.FromMM(0.5)
+        safe_margin = self.safe_margin
+        min_hole_dist = self.min_hole_dist
 
         # --- 0. Edge ccuts check (Edge.Cuts) ---
         # set edge cuts range clearance (es. 0.5 mm)
-        edge_clearance = pcbnew.FromMM(0.5)
+        edge_clearance = self.edge_clearance
         check_dist = int(_via_width(via) // 2 + edge_clearance)
 
         for edge in self.board_edges:
@@ -722,7 +746,7 @@ class ViaStitcherDialog(viastitcher_gui):
         # guide candidates; the shared placement routine remains authoritative.
         capsules, boxes = [], []
         radius = settings["diameter"]/2 + self.clearance
-        margin = pcbnew.FromMM(.35)
+        margin = self.safe_margin
         for item in self.overlappings:
             if type(item) is pcbnew.PCB_TRACK and item.GetNetCode() != netcode:
                 a,b = item.GetStart(),item.GetEnd()
@@ -731,7 +755,7 @@ class ViaStitcherDialog(viastitcher_gui):
             elif isinstance(item,pcbnew.PCB_VIA) and item.GetNetCode() == netcode:
                 p = item.GetPosition()
                 capsules.append(((p.x,p.y),(p.x,p.y), settings["drill"]/2 +
-                                 self.clearance+item.GetDrillValue()/2+pcbnew.FromMM(.5)))
+                                 self.clearance+item.GetDrillValue()/2+self.min_hole_dist))
             elif type(item) is pcbnew.PAD or isinstance(item,pcbnew.PCB_VIA):
                 if not required_layers.intersection(item.GetLayerSet().Seq()):
                     continue
