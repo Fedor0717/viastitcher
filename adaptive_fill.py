@@ -383,6 +383,7 @@ def perimeter_points(ring, step, inset, inside):
     points = []
     total = sum(math.hypot(b[0] - a[0], b[1] - a[1])
                 for a, b in zip(ring, ring[1:] + ring[:1]))
+    edges = list(zip(ring, ring[1:] + ring[:1]))
     walked = 0.0       # arc length at the start of the current edge
     next_sample = 0.0  # arc length of the next sample
     for a, b in zip(ring, ring[1:] + ring[:1]):
@@ -400,7 +401,10 @@ def perimeter_points(ring, step, inset, inside):
                 for k, (dx, dy) in enumerate(options):
                     scale = inset
                     candidate = (px + dx * scale, py + dy * scale)
-                    if inside(candidate):
+                    # Corner samples must also keep ``inset`` from the other edges.
+                    if inside(candidate) and all(
+                            segment_distance(candidate, p, q) >= inset * 0.99
+                            for p, q in edges):
                         points.append(candidate)
                         break
                 else:
