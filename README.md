@@ -70,6 +70,25 @@ ViaStitcher checks pads, tracks, vias, footprint zones, board edges, and items b
 
 Use **Clear** to remove matching vias from the selected zone. With **Clear only plugin placed vias** enabled, only vias belonging to that zone's ViaStitcher group are removed. Disable it to remove any via matching the selected net, size, and drill values inside the zone.
 
+## Perimeter pass before the fill
+
+Enable **Perimeter pass first, then fill** to run the fill in two stages:
+
+1. **Contour pass.** The plugin walks along every contour of the zone's filled
+   copper (outer outlines and holes, on each layer) and places a via every
+   **Perimeter step**. The step is measured along the contour and stays
+   continuous around corners. Each via is shifted inward from the copper edge by
+   its radius plus the clearance plus the optional **Perimeter inset**.
+2. **Interior fill.** The selected style (Standard, Stagger, Randomize) and, if
+   enabled, the island/gap refill then run with their usual rules. Grid
+   candidates closer to a perimeter via than the minimum spacing percentage
+   (default 80% of the grid pitch, normalized like the refill pass) are skipped.
+
+All vias go through the same collision and copper-connection checks as the
+regular grid, so contour sites blocked by pads, tracks or keepouts are skipped.
+The option, step and inset are saved per zone (`PerimeterFirst`, `PerimeterStep`,
+`PerimeterInset`). The pass needs filled copper polygons (fill the zone first).
+
 ## Optional island and gap refill
 
 Enable **Refill islands and gaps** to run a second pass after the selected grid

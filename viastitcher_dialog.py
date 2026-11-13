@@ -13,7 +13,8 @@ import math
 
 from .viastitcher_gui import viastitcher_gui
 from .localization import _
-from .adaptive_fill import Region, ViaIndex, refill, validate_settings, capsule_section
+from .adaptive_fill import (Region, ViaIndex, refill, validate_settings,
+                            capsule_section, perimeter_points)
 
 numpy_available = False
 try:
@@ -152,6 +153,12 @@ class ViaStitcherDialog(viastitcher_gui):
         self.m_chkAllCopperLayers.SetValue(
             defaults.get("RequireAllCopperLayers", defaults.get("OnlyFilledCopper", False))
         )
+
+        self.m_chkPerimeter.SetValue(defaults.get("PerimeterFirst", False))
+        self.m_txtPerimeterStep.SetValue(str(defaults.get("PerimeterStep", self.m_txtPerimeterStep.GetValue())))
+        self.m_txtPerimeterInset.SetValue(str(defaults.get("PerimeterInset", "0")))
+        self.m_chkPerimeter.Bind(wx.EVT_CHECKBOX, self.onPerimeterChanged)
+        self.onPerimeterChanged()
 
         self.m_chkAdaptiveFill.SetValue(defaults.get("AdaptiveFill", False))
         self.m_txtMinSpacing.SetValue(str(defaults.get("MinSpacingPercent", "80")))
@@ -575,6 +582,11 @@ class ViaStitcherDialog(viastitcher_gui):
         self.m_txtMinSpacing.Enable(enabled)
         self.m_txtMaxSpacing.Enable(enabled)
 
+    def onPerimeterChanged(self, event=None):
+        enabled = self.m_chkPerimeter.GetValue()
+        self.m_txtPerimeterStep.Enable(enabled)
+        self.m_txtPerimeterInset.Enable(enabled)
+
     def _read_fill_settings(self):
         """Validate everything before assigning a zone name or writing config."""
         def number(control):
@@ -592,8 +604,14 @@ class ViaStitcherDialog(viastitcher_gui):
                        self.FromUserUnit(number(self.m_txtVOffset))),
             "clearance": self.FromUserUnit(number(self.m_txtClearance)),
             "adaptive": self.m_chkAdaptiveFill.GetValue(),
+            "perimeter": self.m_chkPerimeter.GetValue(),
         }
         settings = self.fill_settings
+        if settings["perimeter"]:
+            settings["perimeter_step"] = self.FromUserUnit(number(self.m_txtPerimeterStep))
+            settings["perimeter_inset"] = self.FromUserUnit(number(self.m_txtPerimeterInset))
+            if settings["perimeter_step"] <= 0 or settings["perimeter_inset"] < 0:
+                raise ValueError("Invalid perimeter step or inset")
         settings["minimum"] = number(self.m_txtMinSpacing) / 100 if settings["adaptive"] else 0.8
         settings["maximum"] = number(self.m_txtMaxSpacing) / 100 if settings["adaptive"] else 1.5
         validate_settings(settings["pitch"], settings["diameter"],
@@ -654,6 +672,39 @@ class ViaStitcherDialog(viastitcher_gui):
         # The original snapshot omitted vias added during this run.
         self.overlappings.append(via)
         return True
+
+    def _perimeter_pass(self):
+        """Place vias along every filled-copper contour (outlines and holes).
+
+        Runs before the interior fill. Placed vias are remembered so the grid
+        pass can keep its minimum spacing from them.
+        """
+        settings = self.fill_settings
+        step = settings["perimeter_step"]
+        shift = settings["diameter"] / 2 + self.clearance + settings["perimeter_inset"]
+        done = set()
+        count = 0
+        for region in self.fill_regions:
+            def inside(point, layer=region.layer):
+                return self.area.HitTestFilledArea(layer, self._point(point), 0)
+            for ring in [region.outline] + list(region.holes):
+                for point in perimeter_points(ring, step, shift, inside):
+                    key = (int(point[0]), int(point[1]))
+                    if key in done:
+                        continue
+                    if self._place_via(point):
+                        done.add(key)
+                        self.perimeter_vias.append(key)
+                        count += 1
+        return count
+
+    def _near_perimeter_via(self, position):
+        """True if a grid candidate is closer than the minimum spacing to a
+        perimeter via (same normalized metric as the refill pass)."""
+        step_x, step_y = self.fill_settings["pitch"]
+        limit = self.fill_settings["minimum"]
+        return any(math.hypot((position[0] - x) / step_x, (position[1] - y) / step_y) < limit
+                   for x, y in self.perimeter_vias)
 
     def _refill(self, origin, stagger):
         settings = self.fill_settings
@@ -737,6 +788,11 @@ class ViaStitcherDialog(viastitcher_gui):
         left = bbox.GetLeft()
         # commit = pcbnew.COMMIT()
         viacount = 0
+        self.perimeter_vias = []
+        perimeter_count = 0
+        if settings["perimeter"]:
+            perimeter_count = self._perimeter_pass()
+            viacount += perimeter_count
         
         # Bug fix 1: Shrink effective bounding box by via radius on all sides
         via_r = viasize // 2
@@ -774,16 +830,21 @@ class ViaStitcherDialog(viastitcher_gui):
                     xp = x
                     yp = y
 
-                if self._place_via((xp, yp)):
+                if self._near_perimeter_via((xp, yp)):
+                    pass
+                elif self._place_via((xp, yp)):
                     viacount += 1
                 x += step_x
             y += step_y
             row_index += 1
 
-        if settings["adaptive"]:
+        if settings["perimeter"] and not settings["adaptive"]:
+            wx.MessageBox(_("Perimeter vias: {perimeter}\nGrid vias: {grid}").format(
+                perimeter=perimeter_count, grid=viacount - perimeter_count))
+        elif settings["adaptive"]:
             result = self._refill((x_start, y_start), stagger)
             message = _("Grid vias: {grid}\nAdditional vias: {extra}\nUnserved copper islands (per layer): {unserved}").format(
-                grid=viacount, extra=result.added, unserved=result.unserved)
+                grid=viacount - perimeter_count, extra=result.added, unserved=result.unserved)
             if result.limited:
                 message += "\n" + _("Search limit reached. Partial results kept; some areas may remain unfilled.")
             if result.cancelled:
@@ -802,14 +863,14 @@ class ViaStitcherDialog(viastitcher_gui):
         except (ValueError, OverflowError):
             wx.MessageBox(_("Enter positive spacing and via sizes, drill smaller than diameter, non-negative clearance, and distance limits with 0 < minimum <= 100 <= maximum."))
             return
-        if self.fill_settings["adaptive"]:
+        if self.fill_settings["adaptive"] or self.fill_settings["perimeter"]:
             try:
                 self.fill_regions = self._filled_regions()
             except (AttributeError, TypeError, RuntimeError):
-                wx.MessageBox(_("This KiCad version cannot read filled copper polygons. Disable refill to use the regular grid."))
+                wx.MessageBox(_("This KiCad version cannot read filled copper polygons. Disable refill and perimeter pass to use the regular grid."))
                 return
             if not self.fill_regions:
-                wx.MessageBox(_("Fill the selected copper zone before using refill."))
+                wx.MessageBox(_("Fill the selected copper zone before using refill or the perimeter pass."))
                 return
         zone_name = self.area.GetZoneName()
         if zone_name == "":
@@ -837,6 +898,9 @@ class ViaStitcherDialog(viastitcher_gui):
             "Clearance": self.m_txtClearance.GetValue(),
             "FillStyle": self._get_fill_style(),
             "RequireAllCopperLayers": self.m_chkAllCopperLayers.GetValue(),
+            "PerimeterFirst": self.m_chkPerimeter.GetValue(),
+            "PerimeterStep": self.m_txtPerimeterStep.GetValue(),
+            "PerimeterInset": self.m_txtPerimeterInset.GetValue(),
             "AdaptiveFill": self.m_chkAdaptiveFill.GetValue(),
             "MinSpacingPercent": self.m_txtMinSpacing.GetValue(),
             "MaxSpacingPercent": self.m_txtMaxSpacing.GetValue(),

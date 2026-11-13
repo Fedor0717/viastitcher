@@ -147,6 +147,39 @@ class viastitcher_gui ( wx.Dialog ):
 
 		bSizer1 = wx.BoxSizer( wx.VERTICAL )
 
+		self.m_chkPerimeter = wx.CheckBox( self, wx.ID_ANY, _(u"Perimeter pass first, then fill"), wx.DefaultPosition, wx.DefaultSize, 0 )
+		self.m_chkPerimeter.SetToolTip( _(u"First place vias along the zone contour with the given step, then fill the interior using the selected style and rules.") )
+
+		bSizer1.Add( self.m_chkPerimeter, 0, wx.ALL|wx.EXPAND, 5 )
+
+		fgPerimeter = wx.FlexGridSizer( 0, 3, 0, 0 )
+		fgPerimeter.AddGrowableCol( 1 )
+		fgPerimeter.AddGrowableCol( 2 )
+		fgPerimeter.SetFlexibleDirection( wx.BOTH )
+		fgPerimeter.SetNonFlexibleGrowMode( wx.FLEX_GROWMODE_SPECIFIED )
+
+		self.m_lblPerimeter = wx.StaticText( self, wx.ID_ANY, _(u"Perimeter step / inset"), wx.DefaultPosition, wx.DefaultSize, 0 )
+		self.m_lblPerimeter.Wrap( -1 )
+
+		fgPerimeter.Add( self.m_lblPerimeter, 0, wx.ALL|wx.EXPAND, 5 )
+
+		self.m_txtPerimeterStep = wx.TextCtrl( self, wx.ID_ANY, _(u"2"), wx.DefaultPosition, wx.DefaultSize, 0 )
+		self.m_txtPerimeterStep.Enable( False )
+		self.m_txtPerimeterStep.SetToolTip( _(u"Distance between vias along the contour.") )
+		self.m_txtPerimeterStep.SetMinSize( wx.Size( 120,-1 ) )
+
+		fgPerimeter.Add( self.m_txtPerimeterStep, 0, wx.ALL|wx.EXPAND, 5 )
+
+		self.m_txtPerimeterInset = wx.TextCtrl( self, wx.ID_ANY, _(u"0"), wx.DefaultPosition, wx.DefaultSize, 0 )
+		self.m_txtPerimeterInset.Enable( False )
+		self.m_txtPerimeterInset.SetToolTip( _(u"Extra distance from the copper edge to the via edge (0 = as close as the copper allows).") )
+		self.m_txtPerimeterInset.SetMinSize( wx.Size( 120,-1 ) )
+
+		fgPerimeter.Add( self.m_txtPerimeterInset, 0, wx.ALL|wx.EXPAND, 5 )
+
+
+		bSizer1.Add( fgPerimeter, 0, wx.ALL|wx.EXPAND, 5 )
+
 		self.m_chkAdaptiveFill = wx.CheckBox( self, wx.ID_ANY, _(u"Refill islands and gaps"), wx.DefaultPosition, wx.DefaultSize, 0 )
 		self.m_chkAdaptiveFill.SetToolTip( _(u"After the grid pass, try nearby positions in unserved copper islands and gaps.") )
 

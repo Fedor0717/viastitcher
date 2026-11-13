@@ -360,3 +360,52 @@ def refill(regions, index, origin, pitch, diameter, minimum, maximum,
                 seed_gaps = True
     result.unserved = len(set(range(len(regions))) - index.covered)
     return result
+
+
+def ring_area_sign(ring):
+    """Signed area (>0 for counter-clockwise rings in a Y-up frame)."""
+    return sum(a[0] * b[1] - b[0] * a[1]
+               for a, b in zip(ring, ring[1:] + ring[:1])) / 2
+
+
+def perimeter_points(ring, step, inset, inside):
+    """Walk a closed contour with a fixed step; return points moved inward.
+
+    ``ring`` is a closed polygon without the repeated first vertex. Samples lie
+    at arc lengths 0, step, 2*step... along the whole contour (so the spacing
+    is continuous across corners) and are shifted by ``inset`` along the local
+    edge normal. ``inside(point)`` picks the normal pointing into the copper,
+    which makes the routine independent of ring orientation and of whether the
+    ring is an outline or a hole. Samples that fall outside copper are dropped.
+    """
+    if step <= 0:
+        raise ValueError("Perimeter step must be positive")
+    points = []
+    total = sum(math.hypot(b[0] - a[0], b[1] - a[1])
+                for a, b in zip(ring, ring[1:] + ring[:1]))
+    walked = 0.0       # arc length at the start of the current edge
+    next_sample = 0.0  # arc length of the next sample
+    for a, b in zip(ring, ring[1:] + ring[:1]):
+        length = math.hypot(b[0] - a[0], b[1] - a[1])
+        if length == 0:
+            continue
+        ux, uy = (b[0] - a[0]) / length, (b[1] - a[1]) / length
+        while next_sample <= walked + length + 1e-9 and next_sample < total - 1e-6:
+            t = max(0.0, next_sample - walked)
+            px, py = a[0] + ux * t, a[1] + uy * t
+            # Edge normal first; at corners the plain normal can land outside
+            # the copper, so fall back to the inward diagonals.
+            for nx, ny in ((-uy, ux), (uy, -ux)):
+                options = ((nx, ny), (nx + ux, ny + uy), (nx - ux, ny - uy))
+                for k, (dx, dy) in enumerate(options):
+                    scale = inset
+                    candidate = (px + dx * scale, py + dy * scale)
+                    if inside(candidate):
+                        points.append(candidate)
+                        break
+                else:
+                    continue
+                break
+            next_sample += step
+        walked += length
+    return points

@@ -1,7 +1,7 @@
 import math
 import unittest
 
-from adaptive_fill import Region, ViaIndex, gap_candidates, capsule_section, refill, validate_settings
+from adaptive_fill import Region, ViaIndex, gap_candidates, capsule_section, refill, validate_settings, perimeter_points, point_in_ring
 
 
 def rectangle(x0, y0, x1, y1, layer=0, holes=None):
@@ -236,6 +236,23 @@ class AdaptiveFillTests(unittest.TestCase):
                                        ((math.inf,1000),100,.8,1.5)]:
             with self.assertRaises(ValueError):
                 validate_settings(pitch,size,low,high)
+
+
+class PerimeterTests(unittest.TestCase):
+    def test_square(self):
+        ring = [(0, 0), (100, 0), (100, 100), (0, 100)]
+        pts = perimeter_points(ring, 20, 5, lambda p: point_in_ring(p, ring))
+        self.assertEqual(len(pts), 20)
+        self.assertTrue(all(0 < x < 100 and 0 < y < 100 for x, y in pts))
+
+    def test_hole(self):
+        hole = [(40, 40), (60, 40), (60, 60), (40, 60)]
+        pts = perimeter_points(hole, 10, 3, lambda p: not point_in_ring(p, hole))
+        self.assertTrue(pts and all(not point_in_ring(p, hole) for p in pts))
+
+    def test_invalid_step(self):
+        with self.assertRaises(ValueError):
+            perimeter_points([(0, 0), (1, 0), (1, 1)], 0, 1, lambda p: True)
 
 
 if __name__ == '__main__':
