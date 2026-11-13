@@ -200,6 +200,7 @@ class ViaStitcherDialog(viastitcher_gui):
 
         self.m_txtViaSize.SetValue("%.6f" % self.ToUserUnit(via_size))
         self.m_txtViaDrillSize.SetValue("%.6f" % self.ToUserUnit(via_drill))
+        self._populate_via_presets(design_settings, via_size, via_drill)
         self.overlappings = None
         self.initialized = True
 
@@ -624,6 +625,45 @@ class ViaStitcherDialog(viastitcher_gui):
         enabled = self.m_chkAdaptiveFill.GetValue()
         self.m_txtMinSpacing.Enable(enabled)
         self.m_txtMaxSpacing.Enable(enabled)
+
+    def _populate_via_presets(self, design_settings, current_size, current_drill):
+        """Fill the preset list from Board Setup via sizes and select a match."""
+        presets = []
+
+        def add(size, drill, label=None):
+            if size and drill and (size, drill) not in [(p[0], p[1]) for p in presets]:
+                presets.append((int(size), int(drill), label))
+
+        add(current_size, current_drill, _("Current"))
+        for dims in self.board.GetViasDimensionsList():
+            add(dims.m_Diameter, dims.m_Drill)
+        self.via_presets = presets
+        self.m_cbViaPreset.Clear()
+        self.m_cbViaPreset.Append(_("Custom"))
+        for size, drill, label in presets:
+            text = "%s / %s %s" % (
+                ("%.4f" % self.ToUserUnit(size)).rstrip("0").rstrip("."),
+                ("%.4f" % self.ToUserUnit(drill)).rstrip("0").rstrip("."),
+                self.m_lblUnit1.GetLabel())
+            self.m_cbViaPreset.Append(text if not label else "%s: %s" % (label, text))
+        self.m_cbViaPreset.SetSelection(1 if presets else 0)
+        self.m_cbViaPreset.Bind(wx.EVT_COMBOBOX, self.onViaPresetChanged)
+        self.m_txtViaSize.Bind(wx.EVT_TEXT, self.onViaValueEdited)
+        self.m_txtViaDrillSize.Bind(wx.EVT_TEXT, self.onViaValueEdited)
+
+    def onViaPresetChanged(self, event=None):
+        index = self.m_cbViaPreset.GetSelection() - 1
+        if 0 <= index < len(self.via_presets):
+            size, drill, _label = self.via_presets[index]
+            self.m_txtViaSize.ChangeValue("%.6f" % self.ToUserUnit(size))
+            self.m_txtViaDrillSize.ChangeValue("%.6f" % self.ToUserUnit(drill))
+
+    def onViaValueEdited(self, event=None):
+        # Manual edits switch the selector back to "Custom".
+        if getattr(self, "initialized", False) and self.m_cbViaPreset.GetSelection() != 0:
+            self.m_cbViaPreset.SetSelection(0)
+        if event:
+            event.Skip()
 
     def onPerimeterChanged(self, event=None):
         enabled = self.m_chkPerimeter.GetValue()

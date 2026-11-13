@@ -61,6 +61,23 @@ class viastitcher_gui ( wx.Dialog ):
 
 		fgSizer1.Add( ( 0, 0), 1, wx.EXPAND, 5 )
 
+		self.m_lblViaPreset = wx.StaticText( self, wx.ID_ANY, _(u"Via preset"), wx.DefaultPosition, wx.DefaultSize, 0 )
+		self.m_lblViaPreset.Wrap( -1 )
+
+		fgSizer1.Add( self.m_lblViaPreset, 0, wx.ALIGN_CENTER_VERTICAL|wx.ALL|wx.EXPAND, 5 )
+
+		m_cbViaPresetChoices = [ _(u"Custom") ]
+		self.m_cbViaPreset = wx.ComboBox( self, wx.ID_ANY, _(u"Custom"), wx.DefaultPosition, wx.DefaultSize, m_cbViaPresetChoices, wx.CB_READONLY )
+		self.m_cbViaPreset.SetToolTip( _(u"Via size / drill pairs defined in Board Setup.") )
+
+		fgSizer1.Add( self.m_cbViaPreset, 0, wx.ALL|wx.EXPAND, 5 )
+
+
+		fgSizer1.Add( ( 0, 0), 1, wx.EXPAND, 5 )
+
+
+		fgSizer1.Add( ( 0, 0), 1, wx.EXPAND, 5 )
+
 		self.m_lblViaParams = wx.StaticText( self, wx.ID_ANY, _(u"Size / drill"), wx.DefaultPosition, wx.DefaultSize, 0 )
 		self.m_lblViaParams.Wrap( -1 )
 
