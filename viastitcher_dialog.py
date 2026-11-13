@@ -345,45 +345,43 @@ class ViaStitcherDialog(viastitcher_gui):
         _detached_vias.append(via)
 
     def ClearArea(self):
-        """Clear selected area."""
+        """Clear vias placed by the plugin (group) or matching size/drill/net."""
 
-        undo = self.m_chkClearOwn.IsChecked()
-        drillsize = self.FromUserUnit(float(self.m_txtViaDrillSize.GetValue()))
-        viasize = self.FromUserUnit(float(self.m_txtViaSize.GetValue()))
+        own_only = self.m_chkClearOwn.IsChecked()
         netname = self.m_cbNet.GetStringSelection()
-        netcode = self.board.GetNetcodeFromNetname(netname)
-        # commit = pcbnew.COMMIT()
-        viacount = 0
+        targets = []
 
-        for item in self.board.GetTracks():
-            if type(item) is pcbnew.PCB_VIA:
-                # If the user selected the Undo action only signed/grouped vias are removed,
-                # otherwise are removed vias matching values set in the dialog.
+        if own_only:
+            # Snapshot first: removing items while iterating a live KiCad
+            # container skips entries and can invalidate the iterator.
+            for group in list(self.board.Groups()):
+                if group.GetName() == self.viagroupname:
+                    targets.extend(item for item in list(group.GetItems())
+                                   if isinstance(item, pcbnew.PCB_VIA))
+        else:
+            try:
+                drillsize = self.FromUserUnit(float(self.m_txtViaDrillSize.GetValue()))
+                viasize = self.FromUserUnit(float(self.m_txtViaSize.GetValue()))
+            except ValueError:
+                wx.MessageBox(_("Enter valid via size and drill values."))
+                return
+            for item in list(self.board.GetTracks()):
+                if (isinstance(item, pcbnew.PCB_VIA)
+                        and item.GetNetname() == netname
+                        and abs(item.GetDrillValue() - drillsize) <= 10
+                        and abs(_via_width(item) - viasize) <= 10
+                        and any(self.area.HitTestFilledArea(layer, item.GetPosition(), 0)
+                                for layer in self.area.GetLayerSet().Seq())):
+                    targets.append(item)
 
-                # if undo and (item.GetTimeStamp() == __timecode__):
-                if undo and (self.pcb_group is not None):
-                    group = item.GetParentGroup()
-                    if group is not None and group.GetName() == self.viagroupname:
-                        self._detach_via(item)
-                        viacount += 1
-                        # commit.Remove(item)
-                elif (
-                    (not undo)
-                    and self.area.HitTestFilledArea(
-                        self.area.GetLayer(), item.GetPosition(), 0
-                    )
-                    and (item.GetDrillValue() == drillsize)
-                    and (_via_width(item) == viasize)
-                    and (item.GetNetname() == netname)
-                ):
-                    self._detach_via(item)
-                    viacount += 1
-                    # commit.Remove(item)
+        for via in targets:
+            self._detach_via(via)
 
-        if viacount > 0:
-            wx.MessageBox(_("Removed: %d vias!") % viacount)
-            # commit.Push()
+        if targets:
+            wx.MessageBox(_("Removed: %d vias!") % len(targets))
             pcbnew.Refresh()
+        else:
+            wx.MessageBox(_("No matching vias found."))
 
     def CheckClearance(self, via, area, clearance):
         """Check if position specified by p1 comply with given clearance in area.
@@ -471,7 +469,9 @@ class ViaStitcherDialog(viastitcher_gui):
         # --- 0. Edge ccuts check (Edge.Cuts) ---
         # set edge cuts range clearance (es. 0.5 mm)
         edge_clearance = self.edge_clearance
-        check_dist = int(_via_width(via) // 2 + edge_clearance)
+        # Tolerance: a via flush with a zone that is already inset by the
+        # edge clearance sits exactly on the limit and must not be rejected.
+        check_dist = int(_via_width(via) // 2 + edge_clearance - pcbnew.FromMM(0.005))
 
         for edge in self.board_edges:
             if edge.HitTest(via.GetPosition(), check_dist):
@@ -510,10 +510,13 @@ class ViaStitcherDialog(viastitcher_gui):
                         via.GetPosition().x - item.GetPosition().x,
                         via.GetPosition().y - item.GetPosition().y,
                     )
-                    if dist < (
+                    # Hole-to-hole rule, and also keep annular rings apart so
+                    # neighbouring stitching vias never sit on top of each other.
+                    if dist < max(
                         via.GetDrillValue() / 2
                         + item.GetDrillValue() / 2
-                        + min_hole_dist
+                        + min_hole_dist,
+                        (_via_width(via) + _via_width(item)) / 2 + safe_margin,
                     ):
                         return True
                     continue
@@ -737,7 +740,7 @@ class ViaStitcherDialog(viastitcher_gui):
         if not any(self.area.HitTestFilledArea(layer, p, 0) for layer in layer_set.Seq()):
             return False
         if not self.HasFilledCopperAt(
-                p, layers, netcode, settings["diameter"] / 2):
+                p, layers, netcode, settings["diameter"] / 2 * 0.98):
             return False
         via = pcbnew.PCB_VIA(self.board)
         via.SetPosition(p)
@@ -760,7 +763,10 @@ class ViaStitcherDialog(viastitcher_gui):
         return True
 
     def _perimeter_pass(self):
-        """Place vias along every filled-copper contour (outlines and holes).
+        """Place vias along the outer contour of every filled-copper island.
+
+        Holes are skipped: in a filled zone they are clearance cut-outs around
+        pads and tracks, and walking them packs vias around every obstacle.
 
         Runs before the interior fill. Placed vias are remembered so the grid
         pass can keep its minimum spacing from them.
@@ -773,7 +779,7 @@ class ViaStitcherDialog(viastitcher_gui):
         for region in self.fill_regions:
             def inside(point, layer=region.layer):
                 return self.area.HitTestFilledArea(layer, self._point(point), 0)
-            for ring in [region.outline] + list(region.holes):
+            for ring in [region.outline]:
                 for point in perimeter_points(ring, step, shift, inside):
                     key = (int(point[0]), int(point[1]))
                     if key in done:

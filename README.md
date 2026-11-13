@@ -74,8 +74,8 @@ Use **Clear** to remove matching vias from the selected zone. With **Clear only 
 
 Enable **Perimeter pass first, then fill** to run the fill in two stages:
 
-1. **Contour pass.** The plugin walks along every contour of the zone's filled
-   copper (outer outlines and holes, on each layer) and places a via every
+1. **Contour pass.** The plugin walks along the outer contour of every filled
+   copper island (on each layer; cut-outs around pads and tracks are skipped) and places a via every
    **Perimeter step**. The step is measured along the contour and stays
    continuous around corners. Each via is shifted inward from the copper edge by
    its radius plus the clearance plus the optional **Perimeter inset**.
