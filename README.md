@@ -89,6 +89,9 @@ Enable **Perimeter pass first, then fill** to run the fill in two stages:
 
 All vias go through the same collision and copper-connection checks as the
 regular grid, so contour sites blocked by pads, tracks or keepouts are skipped.
+**Perimeter only (skip interior fill)** stops after the contour pass: the grid
+and the island refill are not run.
+
 The option, step and inset are saved per zone (`PerimeterFirst`, `PerimeterStep`,
 `PerimeterInset`). The pass needs filled copper polygons (fill the zone first).
 

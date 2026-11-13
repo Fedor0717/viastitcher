@@ -168,6 +168,7 @@ class ViaStitcherDialog(viastitcher_gui):
             "PerimeterMinCutout", "%g" % round(self.ToUserUnit(pcbnew.FromMM(5)), 3))))
         self.m_cbPerimeterDirection.SetSelection(
             1 if defaults.get("PerimeterDirection", "Clockwise") == "Counterclockwise" else 0)
+        self.m_chkPerimeterOnly.SetValue(defaults.get("PerimeterOnly", False))
         self.m_chkPerimeter.Bind(wx.EVT_CHECKBOX, self.onPerimeterChanged)
         self.onPerimeterChanged()
 
@@ -679,6 +680,7 @@ class ViaStitcherDialog(viastitcher_gui):
         self.m_txtPerimeterInset.Enable(enabled)
         self.m_cbPerimeterDirection.Enable(enabled)
         self.m_txtPerimeterCutout.Enable(enabled)
+        self.m_chkPerimeterOnly.Enable(enabled)
 
     def _read_fill_settings(self):
         """Validate everything before assigning a zone name or writing config."""
@@ -698,6 +700,7 @@ class ViaStitcherDialog(viastitcher_gui):
             "clearance": self.FromUserUnit(number(self.m_txtClearance)),
             "adaptive": self.m_chkAdaptiveFill.GetValue(),
             "perimeter": self.m_chkPerimeter.GetValue(),
+            "perimeter_only": self.m_chkPerimeter.GetValue() and self.m_chkPerimeterOnly.GetValue(),
             "perimeter_clockwise": self.m_cbPerimeterDirection.GetSelection() == 0,
         }
         settings = self.fill_settings
@@ -902,6 +905,12 @@ class ViaStitcherDialog(viastitcher_gui):
             perimeter_count = self._perimeter_pass()
             viacount += perimeter_count
         
+        if settings["perimeter_only"]:
+            wx.MessageBox(_("Perimeter vias: %d") % perimeter_count if perimeter_count
+                          else _("No vias implanted!"))
+            pcbnew.Refresh()
+            return
+
         # Bug fix 1: Shrink effective bounding box by via radius on all sides
         via_r = viasize // 2
         eff_left = left + via_r
@@ -1009,6 +1018,7 @@ class ViaStitcherDialog(viastitcher_gui):
             "PerimeterFirst": self.m_chkPerimeter.GetValue(),
             "PerimeterStep": self.m_txtPerimeterStep.GetValue(),
             "PerimeterInset": self.m_txtPerimeterInset.GetValue(),
+            "PerimeterOnly": self.m_chkPerimeterOnly.GetValue(),
             "PerimeterMinCutout": self.m_txtPerimeterCutout.GetValue(),
             "PerimeterDirection": ("Clockwise" if self.m_cbPerimeterDirection.GetSelection() == 0
                                    else "Counterclockwise"),

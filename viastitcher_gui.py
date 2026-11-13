@@ -169,6 +169,12 @@ class viastitcher_gui ( wx.Dialog ):
 
 		bSizer1.Add( self.m_chkPerimeter, 0, wx.ALL|wx.EXPAND, 5 )
 
+		self.m_chkPerimeterOnly = wx.CheckBox( self, wx.ID_ANY, _(u"Perimeter only (skip interior fill)"), wx.DefaultPosition, wx.DefaultSize, 0 )
+		self.m_chkPerimeterOnly.Enable( False )
+		self.m_chkPerimeterOnly.SetToolTip( _(u"Place only the contour vias; the grid and the island refill are not run.") )
+
+		bSizer1.Add( self.m_chkPerimeterOnly, 0, wx.ALL|wx.EXPAND, 5 )
+
 		fgPerimeter = wx.FlexGridSizer( 0, 3, 0, 0 )
 		fgPerimeter.AddGrowableCol( 1 )
 		fgPerimeter.AddGrowableCol( 2 )
