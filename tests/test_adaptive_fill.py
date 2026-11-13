@@ -1,7 +1,7 @@
 import math
 import unittest
 
-from adaptive_fill import Region, ViaIndex, gap_candidates, capsule_section, refill, validate_settings, perimeter_points, point_in_ring, walk_contour, oriented_ring
+from adaptive_fill import Region, ViaIndex, gap_candidates, capsule_section, refill, validate_settings, perimeter_points, point_in_ring, walk_contour, oriented_ring, ring_is_large
 
 
 def rectangle(x0, y0, x1, y1, layer=0, holes=None):
@@ -284,6 +284,16 @@ class WalkContourTests(unittest.TestCase):
         cw = oriented_ring(self.ring, True)
         ccw = oriented_ring(self.ring, False)
         self.assertEqual(cw, list(reversed(ccw)))
+
+
+class CutoutSizeTests(unittest.TestCase):
+    def test_large_round_passes_small_pad_and_thin_track_fail(self):
+        big = [(0, 0), (80, 0), (80, 80), (0, 80)]
+        pad = [(0, 0), (15, 0), (15, 15), (0, 15)]
+        track = [(0, 0), (100, 90), (100, 100), (10, 0)]
+        self.assertTrue(ring_is_large(big, 50))
+        self.assertFalse(ring_is_large(pad, 50))
+        self.assertFalse(ring_is_large(track, 50))
 
 
 if __name__ == '__main__':

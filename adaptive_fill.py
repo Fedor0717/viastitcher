@@ -487,3 +487,18 @@ def walk_contour(ring, step, inset, inside, try_place, slide=None, window=24):
         else:
             s += slide
     return placed
+
+
+def ring_is_large(ring, min_dimension, min_fill=0.4):
+    """True for compact cut-outs at least ``min_dimension`` across.
+
+    Round or square keep-out cut-outs (mounting holes, big pads) pass; thin
+    track-shaped cut-outs are rejected even when their bounding box is large,
+    because their area fills only a small part of the box.
+    """
+    xs, ys = zip(*ring)
+    width, height = max(xs) - min(xs), max(ys) - min(ys)
+    if min(width, height) < min_dimension:
+        return False
+    box = width * height
+    return box > 0 and abs(ring_area_sign(ring)) / box >= min_fill

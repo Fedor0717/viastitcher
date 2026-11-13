@@ -207,6 +207,20 @@ class viastitcher_gui ( wx.Dialog ):
 
 		fgPerimeter.Add( ( 0, 0), 1, wx.EXPAND, 5 )
 
+		self.m_lblPerimeterCutout = wx.StaticText( self, wx.ID_ANY, _(u"Min. cut-out size"), wx.DefaultPosition, wx.DefaultSize, 0 )
+		self.m_lblPerimeterCutout.Wrap( -1 )
+
+		fgPerimeter.Add( self.m_lblPerimeterCutout, 0, wx.ALL|wx.EXPAND, 5 )
+
+		self.m_txtPerimeterCutout = wx.TextCtrl( self, wx.ID_ANY, _(u"5"), wx.DefaultPosition, wx.DefaultSize, 0 )
+		self.m_txtPerimeterCutout.Enable( False )
+		self.m_txtPerimeterCutout.SetToolTip( _(u"Contours are also walked around cut-outs (mounting holes, large pads) at least this big. 0 = walk around every cut-out.") )
+		self.m_txtPerimeterCutout.SetMinSize( wx.Size( 120,-1 ) )
+
+		fgPerimeter.Add( self.m_txtPerimeterCutout, 0, wx.ALL|wx.EXPAND, 5 )
+
+		fgPerimeter.Add( ( 0, 0), 1, wx.EXPAND, 5 )
+
 		bSizer1.Add( fgPerimeter, 0, wx.ALL|wx.EXPAND, 5 )
 
 		self.m_chkAdaptiveFill = wx.CheckBox( self, wx.ID_ANY, _(u"Refill islands and gaps"), wx.DefaultPosition, wx.DefaultSize, 0 )

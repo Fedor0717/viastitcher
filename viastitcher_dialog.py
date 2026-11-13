@@ -15,7 +15,7 @@ from .viastitcher_gui import viastitcher_gui
 from .localization import _
 from .adaptive_fill import (Region, ViaIndex, refill, validate_settings,
                             capsule_section, perimeter_points, walk_contour,
-                            oriented_ring)
+                            oriented_ring, ring_is_large)
 
 numpy_available = False
 try:
@@ -164,6 +164,8 @@ class ViaStitcherDialog(viastitcher_gui):
         self.m_txtPerimeterStep.SetValue(str(defaults.get(
             "PerimeterStep", GUI_defaults["spacing"][units_mode])))
         self.m_txtPerimeterInset.SetValue(str(defaults.get("PerimeterInset", "0")))
+        self.m_txtPerimeterCutout.SetValue(str(defaults.get(
+            "PerimeterMinCutout", "%g" % round(self.ToUserUnit(pcbnew.FromMM(5)), 3))))
         self.m_cbPerimeterDirection.SetSelection(
             1 if defaults.get("PerimeterDirection", "Clockwise") == "Counterclockwise" else 0)
         self.m_chkPerimeter.Bind(wx.EVT_CHECKBOX, self.onPerimeterChanged)
@@ -676,6 +678,7 @@ class ViaStitcherDialog(viastitcher_gui):
         self.m_txtPerimeterStep.Enable(enabled)
         self.m_txtPerimeterInset.Enable(enabled)
         self.m_cbPerimeterDirection.Enable(enabled)
+        self.m_txtPerimeterCutout.Enable(enabled)
 
     def _read_fill_settings(self):
         """Validate everything before assigning a zone name or writing config."""
@@ -703,6 +706,9 @@ class ViaStitcherDialog(viastitcher_gui):
             settings["perimeter_inset"] = self.FromUserUnit(number(self.m_txtPerimeterInset))
             # A step below the via diameter would stack overlapping vias and
             # can create an enormous number of them on a detailed contour.
+            settings["perimeter_min_cutout"] = self.FromUserUnit(number(self.m_txtPerimeterCutout))
+            if settings["perimeter_min_cutout"] < 0:
+                raise ValueError("Invalid cut-out size")
             if (settings["perimeter_step"] < settings["diameter"]
                     or settings["perimeter_inset"] < 0):
                 raise ValueError("Invalid perimeter step or inset")
@@ -770,7 +776,8 @@ class ViaStitcherDialog(viastitcher_gui):
     def _perimeter_pass(self):
         """Walk the contours of every filled-copper island and place vias.
 
-        Outer outlines go first, then the cut-outs around pads and tracks. All
+        Outer outlines go first, then only large compact cut-outs (mounting
+        holes, big pads); small pads and tracks are not walked. All
         rings are walked in the chosen direction (clockwise or
         counter-clockwise on screen). A blocked spot makes the walk slide
         forward instead of leaving a hole in the rhythm. Placed vias are
@@ -780,6 +787,7 @@ class ViaStitcherDialog(viastitcher_gui):
         step = settings["perimeter_step"]
         shift = settings["diameter"] / 2 + self.clearance + settings["perimeter_inset"]
         clockwise = settings["perimeter_clockwise"]
+        min_cutout = settings["perimeter_min_cutout"]
         count = 0
 
         def place(point):
@@ -791,7 +799,9 @@ class ViaStitcherDialog(viastitcher_gui):
         for region in self.fill_regions:
             def inside(point, layer=region.layer):
                 return self.area.HitTestFilledArea(layer, self._point(point), 0)
-            for ring in [region.outline] + list(region.holes):
+            rings = [region.outline] + [hole for hole in region.holes
+                                         if len(hole) >= 3 and ring_is_large(hole, min_cutout)]
+            for ring in rings:
                 count += walk_contour(oriented_ring(ring, clockwise), step, shift,
                                       inside, place)
         return count
@@ -999,6 +1009,7 @@ class ViaStitcherDialog(viastitcher_gui):
             "PerimeterFirst": self.m_chkPerimeter.GetValue(),
             "PerimeterStep": self.m_txtPerimeterStep.GetValue(),
             "PerimeterInset": self.m_txtPerimeterInset.GetValue(),
+            "PerimeterMinCutout": self.m_txtPerimeterCutout.GetValue(),
             "PerimeterDirection": ("Clockwise" if self.m_cbPerimeterDirection.GetSelection() == 0
                                    else "Counterclockwise"),
             "AdaptiveFill": self.m_chkAdaptiveFill.GetValue(),
