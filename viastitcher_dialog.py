@@ -155,7 +155,8 @@ class ViaStitcherDialog(viastitcher_gui):
         )
 
         self.m_chkPerimeter.SetValue(defaults.get("PerimeterFirst", False))
-        self.m_txtPerimeterStep.SetValue(str(defaults.get("PerimeterStep", self.m_txtPerimeterStep.GetValue())))
+        self.m_txtPerimeterStep.SetValue(str(defaults.get(
+            "PerimeterStep", GUI_defaults["spacing"][units_mode])))
         self.m_txtPerimeterInset.SetValue(str(defaults.get("PerimeterInset", "0")))
         self.m_chkPerimeter.Bind(wx.EVT_CHECKBOX, self.onPerimeterChanged)
         self.onPerimeterChanged()
@@ -319,6 +320,7 @@ class ViaStitcherDialog(viastitcher_gui):
                 if undo and (self.pcb_group is not None):
                     group = item.GetParentGroup()
                     if group is not None and group.GetName() == self.viagroupname:
+                        item.ClearSelected()
                         self.board.Remove(item)
                         viacount += 1
                         # commit.Remove(item)
@@ -331,6 +333,7 @@ class ViaStitcherDialog(viastitcher_gui):
                     and (_via_width(item) == viasize)
                     and (item.GetNetname() == netname)
                 ):
+                    item.ClearSelected()
                     self.board.Remove(item)
                     self.pcb_group.RemoveItem(item)
                     viacount += 1
@@ -610,7 +613,10 @@ class ViaStitcherDialog(viastitcher_gui):
         if settings["perimeter"]:
             settings["perimeter_step"] = self.FromUserUnit(number(self.m_txtPerimeterStep))
             settings["perimeter_inset"] = self.FromUserUnit(number(self.m_txtPerimeterInset))
-            if settings["perimeter_step"] <= 0 or settings["perimeter_inset"] < 0:
+            # A step below the via diameter would stack overlapping vias and
+            # can create an enormous number of them on a detailed contour.
+            if (settings["perimeter_step"] < settings["diameter"]
+                    or settings["perimeter_inset"] < 0):
                 raise ValueError("Invalid perimeter step or inset")
         settings["minimum"] = number(self.m_txtMinSpacing) / 100 if settings["adaptive"] else 0.8
         settings["maximum"] = number(self.m_txtMaxSpacing) / 100 if settings["adaptive"] else 1.5
