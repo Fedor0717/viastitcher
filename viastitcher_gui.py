@@ -195,6 +195,18 @@ class viastitcher_gui ( wx.Dialog ):
 		fgPerimeter.Add( self.m_txtPerimeterInset, 0, wx.ALL|wx.EXPAND, 5 )
 
 
+		self.m_lblPerimeterDirection = wx.StaticText( self, wx.ID_ANY, _(u"Perimeter direction"), wx.DefaultPosition, wx.DefaultSize, 0 )
+		self.m_lblPerimeterDirection.Wrap( -1 )
+
+		fgPerimeter.Add( self.m_lblPerimeterDirection, 0, wx.ALL|wx.EXPAND, 5 )
+
+		m_cbPerimeterDirectionChoices = [ _(u"Clockwise"), _(u"Counterclockwise") ]
+		self.m_cbPerimeterDirection = wx.ComboBox( self, wx.ID_ANY, _(u"Clockwise"), wx.DefaultPosition, wx.DefaultSize, m_cbPerimeterDirectionChoices, wx.CB_READONLY )
+		self.m_cbPerimeterDirection.Enable( False )
+		fgPerimeter.Add( self.m_cbPerimeterDirection, 0, wx.ALL|wx.EXPAND, 5 )
+
+		fgPerimeter.Add( ( 0, 0), 1, wx.EXPAND, 5 )
+
 		bSizer1.Add( fgPerimeter, 0, wx.ALL|wx.EXPAND, 5 )
 
 		self.m_chkAdaptiveFill = wx.CheckBox( self, wx.ID_ANY, _(u"Refill islands and gaps"), wx.DefaultPosition, wx.DefaultSize, 0 )

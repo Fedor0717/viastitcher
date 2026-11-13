@@ -413,3 +413,77 @@ def perimeter_points(ring, step, inset, inside):
             next_sample += step
         walked += length
     return points
+
+
+def oriented_ring(ring, clockwise):
+    """Return the ring walked clockwise/counter-clockwise as seen on screen.
+
+    KiCad's Y axis points down, so a positive shoelace sum is *clockwise*
+    on screen.
+    """
+    is_clockwise = ring_area_sign(ring) > 0
+    return list(ring) if is_clockwise == clockwise else list(reversed(ring))
+
+
+def walk_contour(ring, step, inset, inside, try_place, slide=None, window=24):
+    """Place vias along a closed contour, sliding past blocked spots.
+
+    Samples start at the first usable arc position. After a successful
+    placement the next target is ``step`` further along the contour; when a
+    spot is rejected the walk slides forward by ``slide`` (default step/8)
+    until something can be placed, so a single obstacle leaves a short gap
+    instead of breaking the rhythm of the whole edge. The walk stops early
+    enough that the last via keeps about ``step`` from the first one.
+
+    ``try_place(point)`` must return True when a via was placed. Returns the
+    number of vias placed.
+    """
+    if step <= 0:
+        raise ValueError("Perimeter step must be positive")
+    slide = slide or step / 8
+    n = len(ring)
+    edges = [(ring[i], ring[(i + 1) % n]) for i in range(n)]
+    lengths = [math.hypot(b[0] - a[0], b[1] - a[1]) for a, b in edges]
+    cumulative = [0.0]
+    for length in lengths:
+        cumulative.append(cumulative[-1] + length)
+    total = cumulative[-1]
+    if total <= 0:
+        return 0
+
+    import bisect
+
+    def candidate_at(s):
+        i = min(max(bisect.bisect_right(cumulative, s) - 1, 0), n - 1)
+        while i < n - 1 and lengths[i] == 0:
+            i += 1
+        a, b = edges[i]
+        if lengths[i] == 0:
+            return None
+        t = s - cumulative[i]
+        ux, uy = (b[0] - a[0]) / lengths[i], (b[1] - a[1]) / lengths[i]
+        px, py = a[0] + ux * t, a[1] + uy * t
+        near = [edges[(i + k) % n] for k in range(-window, window + 1)]
+        for nx, ny in ((-uy, ux), (uy, -ux)):
+            for dx, dy in ((nx, ny), (nx + ux, ny + uy), (nx - ux, ny - uy)):
+                point = (px + dx * inset, py + dy * inset)
+                if inside(point) and all(segment_distance(point, p, q) >= inset * 0.99
+                                         for p, q in near):
+                    return point
+        return None
+
+    placed = 0
+    first = None
+    s = 0.0
+    limit = total
+    while s < limit:
+        point = candidate_at(s)
+        if point is not None and try_place(point):
+            placed += 1
+            if first is None:
+                first = s
+                limit = total + first - 0.6 * step
+            s += step
+        else:
+            s += slide
+    return placed

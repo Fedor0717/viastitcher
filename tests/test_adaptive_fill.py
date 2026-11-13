@@ -1,7 +1,7 @@
 import math
 import unittest
 
-from adaptive_fill import Region, ViaIndex, gap_candidates, capsule_section, refill, validate_settings, perimeter_points, point_in_ring
+from adaptive_fill import Region, ViaIndex, gap_candidates, capsule_section, refill, validate_settings, perimeter_points, point_in_ring, walk_contour, oriented_ring
 
 
 def rectangle(x0, y0, x1, y1, layer=0, holes=None):
@@ -253,6 +253,37 @@ class PerimeterTests(unittest.TestCase):
     def test_invalid_step(self):
         with self.assertRaises(ValueError):
             perimeter_points([(0, 0), (1, 0), (1, 1)], 0, 1, lambda p: True)
+
+
+class WalkContourTests(unittest.TestCase):
+    ring = [(0, 0), (100, 0), (100, 100), (0, 100)]
+
+    def run_walk(self, ring, blocked=lambda p: False, step=20):
+        placed = []
+        def place(p):
+            if blocked(p) or any(math.dist(p, q) < step * 0.5 for q in placed):
+                return False
+            placed.append(p)
+            return True
+        n = walk_contour(ring, step, 5, lambda p: point_in_ring(p, self.ring), place)
+        self.assertEqual(n, len(placed))
+        return placed
+
+    def test_even_spacing_and_closure(self):
+        pts = self.run_walk(self.ring)
+        self.assertTrue(18 <= len(pts) <= 20)
+        gaps = [math.dist(a, b) for a, b in zip(pts, pts[1:] + pts[:1])]
+        self.assertTrue(all(g >= 10 for g in gaps))
+
+    def test_blocked_spot_slides_instead_of_gap(self):
+        pts = self.run_walk(self.ring, blocked=lambda p: abs(p[0] - 50) < 6 and p[1] < 10)
+        self.assertTrue(any(abs(p[0] - 50) >= 6 and 40 < p[0] < 62 and p[1] < 10 for p in pts))
+        self.assertTrue(len(pts) >= 18)
+
+    def test_direction(self):
+        cw = oriented_ring(self.ring, True)
+        ccw = oriented_ring(self.ring, False)
+        self.assertEqual(cw, list(reversed(ccw)))
 
 
 if __name__ == '__main__':

@@ -14,7 +14,8 @@ import math
 from .viastitcher_gui import viastitcher_gui
 from .localization import _
 from .adaptive_fill import (Region, ViaIndex, refill, validate_settings,
-                            capsule_section, perimeter_points)
+                            capsule_section, perimeter_points, walk_contour,
+                            oriented_ring)
 
 numpy_available = False
 try:
@@ -163,6 +164,8 @@ class ViaStitcherDialog(viastitcher_gui):
         self.m_txtPerimeterStep.SetValue(str(defaults.get(
             "PerimeterStep", GUI_defaults["spacing"][units_mode])))
         self.m_txtPerimeterInset.SetValue(str(defaults.get("PerimeterInset", "0")))
+        self.m_cbPerimeterDirection.SetSelection(
+            1 if defaults.get("PerimeterDirection", "Clockwise") == "Counterclockwise" else 0)
         self.m_chkPerimeter.Bind(wx.EVT_CHECKBOX, self.onPerimeterChanged)
         self.onPerimeterChanged()
 
@@ -672,6 +675,7 @@ class ViaStitcherDialog(viastitcher_gui):
         enabled = self.m_chkPerimeter.GetValue()
         self.m_txtPerimeterStep.Enable(enabled)
         self.m_txtPerimeterInset.Enable(enabled)
+        self.m_cbPerimeterDirection.Enable(enabled)
 
     def _read_fill_settings(self):
         """Validate everything before assigning a zone name or writing config."""
@@ -691,6 +695,7 @@ class ViaStitcherDialog(viastitcher_gui):
             "clearance": self.FromUserUnit(number(self.m_txtClearance)),
             "adaptive": self.m_chkAdaptiveFill.GetValue(),
             "perimeter": self.m_chkPerimeter.GetValue(),
+            "perimeter_clockwise": self.m_cbPerimeterDirection.GetSelection() == 0,
         }
         settings = self.fill_settings
         if settings["perimeter"]:
@@ -763,31 +768,32 @@ class ViaStitcherDialog(viastitcher_gui):
         return True
 
     def _perimeter_pass(self):
-        """Place vias along the outer contour of every filled-copper island.
+        """Walk the contours of every filled-copper island and place vias.
 
-        Holes are skipped: in a filled zone they are clearance cut-outs around
-        pads and tracks, and walking them packs vias around every obstacle.
-
-        Runs before the interior fill. Placed vias are remembered so the grid
-        pass can keep its minimum spacing from them.
+        Outer outlines go first, then the cut-outs around pads and tracks. All
+        rings are walked in the chosen direction (clockwise or
+        counter-clockwise on screen). A blocked spot makes the walk slide
+        forward instead of leaving a hole in the rhythm. Placed vias are
+        remembered so the grid pass can keep its spacing from them.
         """
         settings = self.fill_settings
         step = settings["perimeter_step"]
         shift = settings["diameter"] / 2 + self.clearance + settings["perimeter_inset"]
-        done = set()
+        clockwise = settings["perimeter_clockwise"]
         count = 0
+
+        def place(point):
+            if self._place_via(point):
+                self.perimeter_vias.append((int(point[0]), int(point[1])))
+                return True
+            return False
+
         for region in self.fill_regions:
             def inside(point, layer=region.layer):
                 return self.area.HitTestFilledArea(layer, self._point(point), 0)
-            for ring in [region.outline]:
-                for point in perimeter_points(ring, step, shift, inside):
-                    key = (int(point[0]), int(point[1]))
-                    if key in done:
-                        continue
-                    if self._place_via(point):
-                        done.add(key)
-                        self.perimeter_vias.append(key)
-                        count += 1
+            for ring in [region.outline] + list(region.holes):
+                count += walk_contour(oriented_ring(ring, clockwise), step, shift,
+                                      inside, place)
         return count
 
     def _near_perimeter_via(self, position):
@@ -993,6 +999,8 @@ class ViaStitcherDialog(viastitcher_gui):
             "PerimeterFirst": self.m_chkPerimeter.GetValue(),
             "PerimeterStep": self.m_txtPerimeterStep.GetValue(),
             "PerimeterInset": self.m_txtPerimeterInset.GetValue(),
+            "PerimeterDirection": ("Clockwise" if self.m_cbPerimeterDirection.GetSelection() == 0
+                                   else "Counterclockwise"),
             "AdaptiveFill": self.m_chkAdaptiveFill.GetValue(),
             "MinSpacingPercent": self.m_txtMinSpacing.GetValue(),
             "MaxSpacingPercent": self.m_txtMaxSpacing.GetValue(),
