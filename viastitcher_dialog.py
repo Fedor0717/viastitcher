@@ -44,6 +44,10 @@ GUI_defaults = {
     "offset": {5: "0", 1: "0"},
 }
 
+# Vias removed by Clear stay referenced so Python never frees memory KiCad
+# may still reference.
+_detached_vias = []
+
 FILL_STYLES = ("Standard", "Stagger", "Randomize")
 
 
@@ -324,6 +328,21 @@ class ViaStitcherDialog(viastitcher_gui):
             index = self.m_cbNet.FindString(self.net)
             self.m_cbNet.Select(index)
 
+    def _detach_via(self, via):
+        """Remove a via from its group and the board without freeing it.
+
+        board.Remove() hands ownership to Python, which frees the via at the
+        end of the call while KiCad's group, selection and view may still point
+        at it; the next pcbnew.Refresh() then crashes. Remove it from its group
+        first, detach it natively, and keep the wrapper alive for the session.
+        """
+        group = via.GetParentGroup()
+        if group is not None:
+            group.RemoveItem(via)
+        self.board.RemoveNative(via)
+        via.thisown = False
+        _detached_vias.append(via)
+
     def ClearArea(self):
         """Clear selected area."""
 
@@ -344,8 +363,7 @@ class ViaStitcherDialog(viastitcher_gui):
                 if undo and (self.pcb_group is not None):
                     group = item.GetParentGroup()
                     if group is not None and group.GetName() == self.viagroupname:
-                        item.ClearSelected()
-                        self.board.Remove(item)
+                        self._detach_via(item)
                         viacount += 1
                         # commit.Remove(item)
                 elif (
@@ -357,9 +375,7 @@ class ViaStitcherDialog(viastitcher_gui):
                     and (_via_width(item) == viasize)
                     and (item.GetNetname() == netname)
                 ):
-                    item.ClearSelected()
-                    self.board.Remove(item)
-                    self.pcb_group.RemoveItem(item)
+                    self._detach_via(item)
                     viacount += 1
                     # commit.Remove(item)
 
