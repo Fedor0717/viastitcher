@@ -5,6 +5,7 @@
 # (c) Michele Santucci 2019
 #
 import random
+import time
 from json import JSONDecodeError
 
 import wx
@@ -48,6 +49,37 @@ GUI_defaults = {
 # Vias removed by Clear stay referenced so Python never frees memory KiCad
 # may still reference.
 _detached_vias = []
+
+class FillCancelled(Exception):
+    """Raised from a progress tick when the user presses Cancel."""
+
+
+class _Progress:
+    """Throttled, cancellable progress window shared by all fill phases."""
+
+    def __init__(self, parent):
+        self.dialog = wx.ProgressDialog(
+            _("ViaStitcher"), _("Starting..."), maximum=1000, parent=parent,
+            style=wx.PD_APP_MODAL | wx.PD_CAN_ABORT | wx.PD_ELAPSED_TIME
+            | wx.PD_REMAINING_TIME | wx.PD_AUTO_HIDE)
+        self.last = 0.0
+
+    def tick(self, message, fraction=None, force=False):
+        now = time.monotonic()
+        if not force and now - self.last < 0.15:
+            return
+        self.last = now
+        if fraction is None:
+            keep_going, _skip = self.dialog.Pulse(message)
+        else:
+            keep_going, _skip = self.dialog.Update(
+                max(0, min(999, int(fraction * 1000))), message)
+        if not keep_going:
+            raise FillCancelled()
+
+    def close(self):
+        self.dialog.Destroy()
+
 
 FILL_STYLES = ("Standard", "Stagger", "Randomize")
 
@@ -475,6 +507,45 @@ class ViaStitcherDialog(viastitcher_gui):
 
         return True
 
+    def _overlap_entries(self):
+        """Pre-digested view of ``self.overlappings`` for fast collision checks.
+
+        Reading bounding boxes, nets and positions through the SWIG wrappers
+        costs far more than the geometry itself, so they are read once per
+        item (and incrementally for vias added during the run).
+        """
+        cache = getattr(self, "_overlap_cache", None)
+        if cache is None or cache[0] is not self.overlappings:
+            cache = (self.overlappings, [], 0)
+        source, entries, done = cache
+        for item in source[done:]:
+            name = type(item).__name__
+            if name in ("ZONE", "FP_ZONE", "PCB_ZONE", "ZONE_CONTAINER"):
+                is_rule_area = (item.GetIsRuleArea() if hasattr(item, "GetIsRuleArea")
+                                else item.GetIsKeepout())
+                if not (is_rule_area and item.GetDoNotAllowVias()):
+                    continue
+                kind = "rule"
+            elif type(item) is pcbnew.PAD:
+                kind = "pad"
+            elif type(item) is pcbnew.PCB_VIA:
+                kind = "via"
+            elif type(item) is pcbnew.PCB_TRACK:
+                kind = "track"
+            else:
+                continue
+            box = item.GetBoundingBox()
+            position = item.GetPosition() if kind == "via" else None
+            entries.append((
+                kind, item, box.GetLeft(), box.GetTop(), box.GetRight(), box.GetBottom(),
+                item.GetNetCode() if hasattr(item, "GetNetCode") else -1,
+                position.x if position else 0, position.y if position else 0,
+                _via_width(item) if kind == "via" else (item.GetWidth() if kind == "track" else 0),
+                item.GetDrillValue() if kind == "via" else 0,
+                frozenset(item.GetLayerSet().Seq()) if kind in ("pad", "rule") else None))
+        self._overlap_cache = (source, entries, len(source))
+        return entries
+
     def CheckOverlap(self, via):
         """Check if via overlaps or interfere with other items on the board."""
 
@@ -493,79 +564,64 @@ class ViaStitcherDialog(viastitcher_gui):
                 return True
         # ---------------------------------------------
 
-        via_bbox = via.GetBoundingBox()
-        via_bbox.Inflate(safe_margin)
+        position = via.GetPosition()
+        px, py = position.x, position.y
+        netcode = via.GetNetCode()
+        via_width = _via_width(via)
+        via_radius = via_width / 2
+        via_layers = None
+        reach = via_radius + safe_margin
 
-        for item in self.overlappings:
-            # 1. Rule areas have outlines, not filled copper. Check the actual
-            # via layer span and copper radius before ignoring ordinary zones.
-            # Older KiCad versions call rule areas keepouts.
-            if type(item).__name__ in ["ZONE", "FP_ZONE", "PCB_ZONE", "ZONE_CONTAINER"]:
-                is_rule_area = (item.GetIsRuleArea() if hasattr(item, "GetIsRuleArea")
-                                else item.GetIsKeepout())
-                if is_rule_area and item.GetDoNotAllowVias():
-                    common_layers = (set(via.GetLayerSet().Seq())
-                                     & set(item.GetLayerSet().Seq()))
-                    common_layers = [layer for layer in common_layers
-                                     if pcbnew.IsCopperLayer(layer)]
-                    if common_layers:
-                        radius = int(math.ceil(max(_via_width(via, layer)
-                                                   for layer in common_layers) / 2))
-                        if item.Outline().Collide(via.GetPosition(), radius):
-                            return True
+        for entry in self._overlap_entries():
+            kind, item, left, top, right, bottom, item_net, ix, iy, item_width, item_drill, layers = entry
+
+            if kind == "rule":
+                # Rule areas have outlines, not filled copper. Check the actual
+                # via layer span and copper radius before ignoring zones.
+                if (px < left - via_radius or px > right + via_radius
+                        or py < top - via_radius or py > bottom + via_radius):
+                    continue
+                common_layers = [layer for layer in set(via.GetLayerSet().Seq()) & layers
+                                 if pcbnew.IsCopperLayer(layer)]
+                if common_layers:
+                    radius = int(math.ceil(max(_via_width(via, layer)
+                                               for layer in common_layers) / 2))
+                    if item.Outline().Collide(position, radius):
+                        return True
                 continue
 
-            # 2. handling of the same net points
-            if hasattr(item, "GetNetCode") and item.GetNetCode() == via.GetNetCode():
-                if type(item) is pcbnew.PCB_TRACK:
+            same_net = item_net == netcode
+            if kind == "track":
+                if same_net:
                     continue
-                elif type(item) is pcbnew.PCB_VIA:
-                    # if same net check clearance
-                    dist = math.hypot(
-                        via.GetPosition().x - item.GetPosition().x,
-                        via.GetPosition().y - item.GetPosition().y,
-                    )
+                # Cheap bounding-box reject before any exact distance maths.
+                if (px + reach < left or px - reach > right
+                        or py + reach < top or py - reach > bottom):
+                    continue
+                dist, _ = pnt2line(position, item.GetStart(), item.GetEnd())
+                if dist <= self.clearance + item_width // 2 + via_radius + safe_margin:
+                    return True
+            elif kind == "via":
+                if same_net:
                     # Hole-to-hole rule, and also keep annular rings apart so
                     # neighbouring stitching vias never sit on top of each other.
-                    if dist < max(
-                        via.GetDrillValue() / 2
-                        + item.GetDrillValue() / 2
-                        + min_hole_dist,
-                        (_via_width(via) + _via_width(item)) / 2 + safe_margin,
-                    ):
+                    dist = math.hypot(px - ix, py - iy)
+                    if dist < max(via.GetDrillValue() / 2 + item_drill / 2 + min_hole_dist,
+                                  (via_width + item_width) / 2 + safe_margin):
                         return True
-                    continue
-
-            # 3. check collisions with Pads
-            if type(item) is pcbnew.PAD:
-                via_layers = set(via.GetLayerSet().Seq())
-                pad_layers = set(item.GetLayerSet().Seq())
-                common_layers = via_layers & pad_layers
-                if common_layers:
-                    p = via.GetPosition()
-                    accuracy = int(_via_width(via) // 2 + safe_margin)
-                    if any(item.HitTest(p, accuracy, layer) for layer in common_layers):
-                        return True
-
-            # 4. check collisions with VIAS (other nets)
-            elif type(item) is pcbnew.PCB_VIA:
-                if item.GetBoundingBox().Intersects(via_bbox):
+                elif not (px + reach < left or px - reach > right
+                          or py + reach < top or py - reach > bottom):
                     return True
-
-            # 5. check collisions with other tracks (other nets)
-            elif type(item) is pcbnew.PCB_TRACK:
-                if item.GetBoundingBox().Intersects(via_bbox):
-                    width = item.GetWidth()
-                    dist, _ = pnt2line(
-                        via.GetPosition(), item.GetStart(), item.GetEnd()
-                    )
-                    if (
-                        dist
-                        <= self.clearance
-                        + width // 2
-                        + _via_width(via) / 2
-                        + safe_margin
-                    ):
+            elif kind == "pad":
+                if (px + reach < left or px - reach > right
+                        or py + reach < top or py - reach > bottom):
+                    continue
+                if via_layers is None:
+                    via_layers = set(via.GetLayerSet().Seq())
+                common_layers = via_layers & layers
+                if common_layers:
+                    accuracy = int(via_width // 2 + safe_margin)
+                    if any(item.HitTest(position, accuracy, layer) for layer in common_layers):
                         return True
 
         return False
@@ -614,18 +670,23 @@ class ViaStitcherDialog(viastitcher_gui):
     def HasFilledCopperAt(self, position, layers, netcode, radius):
         """Return whether the selected net has filled copper around a via."""
 
-        zones = [zone for zone in self.board.Zones() if zone.GetNetCode() == netcode]
+        cache = getattr(self, "_zone_cache", None)
+        if cache is None or cache[0] != netcode:
+            zones = [zone for zone in self.board.Zones() if zone.GetNetCode() == netcode]
+            cache = (netcode, [(zone, set(zone.GetLayerSet().Seq())) for zone in zones])
+            self._zone_cache = cache
         required = len(layers) if self.m_chkAllCopperLayers.GetValue() else 2
-        by_layer = [(layer, [zone for zone in zones if layer in zone.GetLayerSet().Seq()])
+        by_layer = [(layer, [zone for zone, zone_layers in cache[1] if layer in zone_layers])
                     for layer in layers]
         # Reject missing layers before spending boundary samples on other layers.
         candidates = [(layer, zones) for layer, zones in by_layer
                       if any(zone.HitTestFilledArea(layer, position, 0) for zone in zones)]
         if len(candidates) < required:
             return False
-        samples = [self._point((position.x + radius * math.cos(i * math.pi / 16),
-                                position.y + radius * math.sin(i * math.pi / 16)))
-                   for i in range(32)]
+        samples = [self._point((position.x + radius * math.cos(i * math.pi / 8),
+                                position.y + radius * math.sin(i * math.pi / 8)))
+                   # Opposite points first: a via straddling an edge fails fast.
+                   for i in (0, 8, 4, 12, 2, 10, 6, 14, 1, 9, 5, 13, 3, 11, 7, 15)]
         connected = 0
         for layer, zones in candidates:
             if all(any(zone.HitTestFilledArea(layer, sample, 0) for zone in zones)
@@ -753,8 +814,29 @@ class ViaStitcherDialog(viastitcher_gui):
         point_type = getattr(pcbnew, "VECTOR2I", None) or pcbnew.wxPoint
         return point_type(int(position[0]), int(position[1]))
 
+    def _tick(self, force=False):
+        """Refresh the progress window (no-op without one, e.g. in tests)."""
+        progress = getattr(self, "_progress", None)
+        if progress is not None:
+            progress.tick(self._status.format(vias=self._placed_count),
+                          getattr(self, "_fraction", None), force)
+
+    def _end_progress(self):
+        """Close the progress window before any message box is shown."""
+        progress = getattr(self, "_progress", None)
+        if progress is not None:
+            progress.close()
+            self._progress = None
+
+    def _set_phase(self, status, fraction=None):
+        self._status = status
+        self._fraction = fraction
+        self._tick(force=True)
+
     def _place_via(self, position):
         """Shared copper/collision checks and bookkeeping for both passes."""
+        if getattr(self, "_progress", None) is not None:
+            self._tick()
         settings = self.fill_settings
         p = self._point(position)
         layer_set = self.area.GetLayerSet()
@@ -781,6 +863,7 @@ class ViaStitcherDialog(viastitcher_gui):
         via.SetDrill(settings["drill"])
         self.board.Add(via)
         self.pcb_group.AddItem(via)
+        self._placed_count = getattr(self, "_placed_count", 0) + 1
         # The original snapshot omitted vias added during this run.
         self.overlappings.append(via)
         return True
@@ -814,9 +897,15 @@ class ViaStitcherDialog(viastitcher_gui):
                 if len(outer) < 3:
                     continue
 
-                def inside(point, outer=outer, holes=holes):
-                    return point_in_ring(point, outer) and not any(
-                        len(h) >= 3 and point_in_ring(point, h) for h in holes)
+                if hasattr(polygons, "Contains"):
+                    # C++ point-in-polygon (holes included) is far faster than
+                    # scanning thousands of vertices in Python.
+                    def inside(point, polygons=polygons, index=i):
+                        return polygons.Contains(self._point(point), index)
+                else:
+                    def inside(point, outer=outer, holes=holes):
+                        return point_in_ring(point, outer) and not any(
+                            len(h) >= 3 and point_in_ring(point, h) for h in holes)
                 rings.append((outer, inside))
                 rings.extend((h, inside) for h in holes if len(h) >= 3)
         return rings
@@ -849,7 +938,10 @@ class ViaStitcherDialog(viastitcher_gui):
                 return True
             return False
 
-        for ring, inside in self._closed_copper_rings(settings["perimeter_min_cutout"]):
+        rings = self._closed_copper_rings(settings["perimeter_min_cutout"])
+        self._fraction = None
+        self._status = _("Perimeter pass: {vias} vias placed")
+        for ring, inside in rings:
             count += walk_contour(oriented_ring(ring, clockwise), step, shift, inside, place,
                                   extra_insets=extras)
         return count
@@ -928,6 +1020,25 @@ class ViaStitcherDialog(viastitcher_gui):
             dialog.Destroy()
 
     def FillupArea(self):
+        """Run the fill with a cancellable progress window."""
+        self._placed_count = 0
+        self._status = _("Starting...")
+        self._fraction = None
+        self._progress = _Progress(self)
+        try:
+            self._fillup_area()
+        except FillCancelled:
+            self._progress.close()
+            self._progress = None
+            wx.MessageBox(_("Stopped. {vias} vias placed so far were kept.").format(
+                vias=self._placed_count))
+            pcbnew.Refresh()
+        finally:
+            if self._progress is not None:
+                self._progress.close()
+                self._progress = None
+
+    def _fillup_area(self):
         """Fills selected area with vias."""
 
         settings = self.fill_settings
@@ -949,10 +1060,12 @@ class ViaStitcherDialog(viastitcher_gui):
         self.perimeter_vias = []
         perimeter_count = 0
         if settings["perimeter"]:
+            self._set_phase(_("Perimeter pass: analysing copper outline..."))
             perimeter_count = self._perimeter_pass()
             viacount += perimeter_count
         
         if settings["perimeter_only"]:
+            self._end_progress()
             wx.MessageBox(_("Perimeter vias: %d") % perimeter_count if perimeter_count
                           else _("No vias implanted!"))
             pcbnew.Refresh()
@@ -978,7 +1091,12 @@ class ViaStitcherDialog(viastitcher_gui):
         # Refactored to row-major for stagger support
         y = y_start
         row_index = 0
+        total_rows = max(1, int((eff_bottom - y_start) // step_y) + 1)
         while y <= eff_bottom:
+            self._fraction = min(row_index / total_rows, 1.0)
+            self._status = _("Grid fill: row {row} of {rows}, {{vias}} vias placed").format(
+                row=row_index + 1, rows=total_rows)
+            self._tick()
             # Calculate X offset for this row if staggering is enabled
             row_x_offset = 0
             if stagger and (row_index % 2 == 1):
@@ -1002,6 +1120,7 @@ class ViaStitcherDialog(viastitcher_gui):
             y += step_y
             row_index += 1
 
+        self._end_progress()
         if settings["perimeter"] and not settings["adaptive"]:
             wx.MessageBox(_("Perimeter vias: {perimeter}\nGrid vias: {grid}").format(
                 perimeter=perimeter_count, grid=viacount - perimeter_count))

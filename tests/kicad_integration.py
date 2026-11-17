@@ -137,7 +137,7 @@ class Harness:
     pass
 
 for name in dir(Dialog):
-    if name.startswith('_') and name not in ('_read_fill_settings','_filled_regions','_point','_place_via','_get_fill_style','_refill','_copper_layers'):
+    if name.startswith('_') and name not in ('_read_fill_settings','_filled_regions','_point','_place_via','_get_fill_style','_refill','_copper_layers','_overlap_entries','_load_board_rules','_fillup_area','_tick','_set_phase','_end_progress','_perimeter_pass','_closed_copper_rings','_near_perimeter_via','_detach_via'):
         continue
     value = getattr(Dialog,name)
     if callable(value):
@@ -157,8 +157,11 @@ def harness(board, zone, adaptive=False, style=0):
     controls = dict(m_txtViaSize='.6',m_txtViaDrillSize='.3',m_txtHSpacing='4',m_txtVSpacing='4',
                     m_txtHOffset='0',m_txtVOffset='0',m_txtClearance='0',m_cbNet='GND',
                     m_chkAllCopperLayers=True,m_cbFillStyle=style,m_chkAdaptiveFill=adaptive,
-                    m_txtMinSpacing='80',m_txtMaxSpacing='150',m_chkClearOwn=True)
+                    m_txtMinSpacing='80',m_txtMaxSpacing='150',m_chkClearOwn=True,
+                    m_chkPerimeter=False,m_chkPerimeterOnly=False,m_txtPerimeterStep='4',
+                    m_txtPerimeterInset='0',m_txtPerimeterCutout='5',m_cbPerimeterDirection=0)
     for name,value in controls.items(): setattr(h,name,Control(value))
+    h._load_board_rules()
     h._read_fill_settings()
     h.clearance = h.fill_settings['clearance']
     h.fill_regions = h._filled_regions()
@@ -169,6 +172,7 @@ def harness(board, zone, adaptive=False, style=0):
 class Progress:
     def __init__(self,*args,**kwargs): pass
     def Pulse(self,*args): return True,False
+    def Update(self,*args): return True,False
     def Destroy(self): pass
 
 

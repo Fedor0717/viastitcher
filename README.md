@@ -258,3 +258,16 @@ constraint, and the distance to `Edge.Cuts` uses the copper-to-edge clearance.
 When a value is not exposed by the KiCad version, the earlier constants
 (0.35 mm, 0.5 mm, 0.5 mm) are used. Perimeter vias can therefore sit as close
 to the board edge as the board's own rules allow.
+
+## Progress and speed
+
+While vias are placed a cancellable progress window shows the current phase
+("Perimeter pass", "Grid fill: row N of M") with the number of vias placed so
+far, elapsed time and, for the grid, an estimate of the remaining time. Cancel
+stops the run and keeps the vias already placed (they stay in the plugin's group
+and can be removed with **Clear only plugin placed vias**).
+
+Collision data for pads, tracks and vias is read from KiCad once per run and
+checked with plain arithmetic, and the perimeter uses KiCad's own polygon
+containment test; a whole-board zone that previously took about a minute now
+fills in well under half of that.
