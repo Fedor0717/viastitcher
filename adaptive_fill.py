@@ -426,7 +426,7 @@ def oriented_ring(ring, clockwise):
 
 
 def walk_contour(ring, step, inset, inside, try_place, slide=None, window=24,
-                 extra_insets=(0,)):
+                 extra_insets=(0,), progress=None):
     """Place vias along a closed contour, sliding past blocked spots.
 
     Samples start at the first usable arc position. After a successful
@@ -440,6 +440,8 @@ def walk_contour(ring, step, inset, inside, try_place, slide=None, window=24,
     arc position before sliding on: a via refused right at the edge (board
     edge clearance, copper that stops short on another layer) may fit a little
     deeper inside.
+
+    ``progress(fraction)`` is called as the walk advances (0..1 of the ring).
 
     ``try_place(point)`` must return True when a via was placed. Returns the
     number of vias placed.
@@ -484,6 +486,8 @@ def walk_contour(ring, step, inset, inside, try_place, slide=None, window=24,
     s = 0.0
     limit = total
     while s < limit:
+        if progress is not None:
+            progress(min(s / limit, 1.0))
         success = False
         # Start from the offset that worked last so a stretch of the edge
         # stays on one straight line instead of jogging back and forth.

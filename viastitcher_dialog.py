@@ -60,8 +60,7 @@ class _Progress:
     def __init__(self, parent):
         self.dialog = wx.ProgressDialog(
             _("ViaStitcher"), _("Starting..."), maximum=1000, parent=parent,
-            style=wx.PD_APP_MODAL | wx.PD_CAN_ABORT | wx.PD_ELAPSED_TIME
-            | wx.PD_REMAINING_TIME | wx.PD_AUTO_HIDE)
+            style=wx.PD_APP_MODAL | wx.PD_CAN_ABORT | wx.PD_ELAPSED_TIME | wx.PD_AUTO_HIDE)
         self.last = 0.0
 
     def tick(self, message, fraction=None, force=False):
@@ -860,9 +859,22 @@ class ViaStitcherDialog(viastitcher_gui):
     def _tick(self, force=False):
         """Refresh the progress window (no-op without one, e.g. in tests)."""
         progress = getattr(self, "_progress", None)
-        if progress is not None:
-            progress.tick(self._status.format(vias=self._placed_count),
-                          getattr(self, "_fraction", None), force)
+        if progress is None:
+            return
+        fraction = getattr(self, "_fraction", None)
+        message = self._status.format(vias=self._placed_count)
+        stages = getattr(self, "_stage_total", 1)
+        if stages > 1:
+            message = _("Stage {n} of {total}").format(
+                n=getattr(self, "_stage_no", 1), total=stages) + ": " + message
+        if fraction is not None:
+            message += "\n" + _("{percent}% of this stage").format(percent=int(fraction * 100))
+            elapsed = time.monotonic() - getattr(self, "_phase_start", time.monotonic())
+            # An estimate from the first few percent is noise; show it later.
+            if fraction >= 0.1 and elapsed >= 3:
+                message += _(", about {seconds} s left").format(
+                    seconds=max(1, int(elapsed * (1 - fraction) / fraction)))
+        progress.tick(message, fraction, force)
 
     def _end_progress(self):
         """Close the progress window before any message box is shown."""
@@ -871,7 +883,10 @@ class ViaStitcherDialog(viastitcher_gui):
             progress.close()
             self._progress = None
 
-    def _set_phase(self, status, fraction=None):
+    def _set_phase(self, status, fraction=None, new_stage=False):
+        if new_stage:
+            self._stage_no = getattr(self, "_stage_no", 0) + 1
+        self._phase_start = time.monotonic()
         self._status = status
         self._fraction = fraction
         self._tick(force=True)
@@ -982,11 +997,18 @@ class ViaStitcherDialog(viastitcher_gui):
             return False
 
         rings = self._closed_copper_rings(settings["perimeter_min_cutout"])
-        self._fraction = None
-        self._status = _("Perimeter pass: {vias} vias placed")
-        for ring, inside in rings:
+        lengths = [sum(math.hypot(b[0] - a[0], b[1] - a[1])
+                       for a, b in zip(ring, ring[1:] + ring[:1])) for ring, _inside in rings]
+        total = sum(lengths) or 1.0
+        self._set_phase(_("Perimeter pass: {vias} vias placed"), 0.0)
+        done = 0.0
+        for (ring, inside), length in zip(rings, lengths):
+            def report(local, base=done, share=length):
+                self._fraction = min((base + share * local) / total, 1.0)
+                self._tick()
             count += walk_contour(oriented_ring(ring, clockwise), step, shift, inside, place,
-                                  extra_insets=extras)
+                                  extra_insets=extras, progress=report)
+            done += length
         return count
 
     def _near_perimeter_via(self, position):
@@ -1065,6 +1087,10 @@ class ViaStitcherDialog(viastitcher_gui):
     def FillupArea(self):
         """Run the fill with a cancellable progress window."""
         self._placed_count = 0
+        self._stage_no = 0
+        settings = self.fill_settings
+        self._stage_total = ((1 if settings["perimeter"] else 0)
+                             + (0 if settings["perimeter_only"] else 1))
         self._status = _("Starting...")
         self._fraction = None
         self._progress = _Progress(self)
@@ -1103,7 +1129,7 @@ class ViaStitcherDialog(viastitcher_gui):
         self.perimeter_vias = []
         perimeter_count = 0
         if settings["perimeter"]:
-            self._set_phase(_("Perimeter pass: analysing copper outline..."))
+            self._set_phase(_("Perimeter pass: analysing copper outline..."), new_stage=True)
             perimeter_count = self._perimeter_pass()
             viacount += perimeter_count
         
@@ -1130,38 +1156,40 @@ class ViaStitcherDialog(viastitcher_gui):
         faza_y = (eff_top + offset_y) % step_y
         y_start = eff_top if faza_y == 0 else eff_top + (step_y - faza_y)
 
-        # Cycle through area bounding box checking and implanting vias
-        # Refactored to row-major for stagger support
+        # Collect the grid points that fall on copper first: the progress bar
+        # then measures real work (empty bounding-box area costs almost nothing
+        # and used to make the time estimate jump around).
+        self._set_phase(_("Grid fill: preparing positions..."), new_stage=True)
+        layers = list(self.area.GetLayerSet().Seq())
+        candidates = []
         y = y_start
         row_index = 0
-        total_rows = max(1, int((eff_bottom - y_start) // step_y) + 1)
         while y <= eff_bottom:
-            self._fraction = min(row_index / total_rows, 1.0)
-            self._status = _("Grid fill: row {row} of {rows}, {{vias}} vias placed").format(
-                row=row_index + 1, rows=total_rows)
-            self._tick()
-            # Calculate X offset for this row if staggering is enabled
-            row_x_offset = 0
-            if stagger and (row_index % 2 == 1):
-                # Offset every other row by half the horizontal spacing
-                row_x_offset = step_x // 2
-            
-            x = x_start + row_x_offset
+            # Offset every other row by half the horizontal spacing (stagger).
+            x = x_start + (step_x // 2 if stagger and row_index % 2 == 1 else 0)
             while x <= eff_right:
                 if self.randomize:
                     xp = x + random.uniform(-1, 1) * step_x / 5
                     yp = y + random.uniform(-1, 1) * step_y / 5
                 else:
-                    xp = x
-                    yp = y
-
-                if self._near_perimeter_via((xp, yp)):
-                    pass
-                elif self._place_via((xp, yp)):
-                    viacount += 1
+                    xp, yp = x, y
+                point = self._point((xp, yp))
+                if any(self.area.HitTestFilledArea(layer, point, 0) for layer in layers):
+                    candidates.append((xp, yp))
                 x += step_x
             y += step_y
             row_index += 1
+            self._tick()
+
+        self._set_phase(_("Grid fill: {vias} vias placed in total"), 0.0)
+        total = max(1, len(candidates))
+        for index, (xp, yp) in enumerate(candidates):
+            self._fraction = index / total
+            self._tick()
+            if self._near_perimeter_via((xp, yp)):
+                continue
+            if self._place_via((xp, yp)):
+                viacount += 1
 
         self._end_progress()
         if settings["perimeter"] and not settings["adaptive"]:

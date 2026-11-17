@@ -261,11 +261,15 @@ to the board edge as the board's own rules allow.
 
 ## Progress and speed
 
-While vias are placed a cancellable progress window shows the current phase
-("Perimeter pass", "Grid fill: row N of M") with the number of vias placed so
-far, elapsed time and, for the grid, an estimate of the remaining time. Cancel
-stops the run and keeps the vias already placed (they stay in the plugin's group
-and can be removed with **Clear only plugin placed vias**).
+While vias are placed a cancellable progress window shows "Stage 1 of 2:
+perimeter" and "Stage 2 of 2: grid", the percentage of the current stage, the
+number of vias placed so far and the elapsed time. A "about N s left" estimate
+appears only after 10% of a stage and at least 3 seconds, because earlier
+extrapolations are unreliable; each stage has its own bar, which restarts at
+the next stage. The perimeter bar follows the length of contour walked; the
+grid bar counts only grid points that fall on copper. Cancel stops the run and
+keeps the vias already placed (they stay in the plugin's group and can be removed
+with **Clear only plugin placed vias**).
 
 Collision data for pads, tracks and vias is read from KiCad once per run and
 checked with plain arithmetic, and the perimeter uses KiCad's own polygon
