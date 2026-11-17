@@ -55,9 +55,9 @@ The zone net is selected automatically, but another net can be chosen when neede
 - vertical and horizontal grid offsets;
 - clearance from the zone boundary and board edges (`0` disables the additional clearance check);
 - optional randomized placement;
-- **Require copper connection on all layers (off: at least two)**.
+- **Require copper connection on all layers (off: outer layers F.Cu and B.Cu)**.
 
-The copper-connection checkbox is **off by default**: a via must have its full annular area over the selected net on at least two copper layers. Enable it to require this on every copper layer traversed by the through via. The setting is saved per zone as `RequireAllCopperLayers`. Legacy `OnlyFilledCopper=true` settings migrate to the stricter all-layer mode; unchecked legacy settings now require at least two connected layers instead of allowing single-layer placement. The checkbox never disables collision checks.
+A via's full annular area must always lie over the selected net's filled copper on both outer layers (F.Cu and B.Cu): a pad hanging in a clearance cut-out is rejected. The checkbox is **off by default**; enable it to require the same on every copper layer traversed by the through via. The setting is saved per zone as `RequireAllCopperLayers`. Legacy `OnlyFilledCopper=true` settings migrate to the stricter all-layer mode; unchecked legacy settings now require copper on both outer layers instead of allowing single-layer placement. The checkbox never disables collision checks.
 
 Generated vias are marked as free vias when supported by the KiCad API. This prevents KiCad's automatic via-net update from changing their assigned net when several filled zones overlap.
 
@@ -106,7 +106,7 @@ filled copper polygons, including holes and disconnected islands on each layer.
 Small islands can receive a via even when no grid point falls inside them.
 Every existing via of the selected net blocks its minimum-spacing area,
 including manually placed vias and vias without qualifying copper connections.
-Only vias satisfying the chosen two-layer or all-layer connection requirement
+Only vias satisfying the chosen outer-layer or all-layer connection requirement
 count toward electrical island coverage. These are separate checks.
 Vias on a different island do not count as that island's connection.
 

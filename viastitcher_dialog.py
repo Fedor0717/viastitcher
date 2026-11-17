@@ -725,18 +725,25 @@ class ViaStitcherDialog(viastitcher_gui):
                       if any(zone.HitTestFilledArea(layer, position, 0) for zone in zones)]
         if len(candidates) < required:
             return False
+        # The via's pads on the outer layers must always sit on copper: a pad
+        # hanging in a clearance cut-out is useless and breaks DRC after refill.
+        outer = [layer for layer in (pcbnew.F_Cu, pcbnew.B_Cu) if layer in layers]
+        if any(layer not in {c[0] for c in candidates} for layer in outer):
+            return False
         samples = [self._point((position.x + radius * math.cos(i * math.pi / 8),
                                 position.y + radius * math.sin(i * math.pi / 8)))
                    # Opposite points first: a via straddling an edge fails fast.
                    for i in (0, 8, 4, 12, 2, 10, 6, 14, 1, 9, 5, 13, 3, 11, 7, 15)]
-        connected = 0
-        for layer, zones in candidates:
+        connected = set()
+        # Outer layers first: they are mandatory, so a failure ends the search.
+        ordered = sorted(candidates, key=lambda c: c[0] not in outer)
+        for layer, zones in ordered:
             if all(any(zone.HitTestFilledArea(layer, sample, 0) for zone in zones)
                    for sample in samples):
-                connected += 1
-                if connected >= required:
-                    return True
-        return False
+                connected.add(layer)
+            elif layer in outer:
+                return False
+        return len(connected) >= required
 
     def _copper_layers(self):
         return [layer for layer in self.board.GetEnabledLayers().Seq()
