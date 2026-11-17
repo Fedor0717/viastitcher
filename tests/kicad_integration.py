@@ -137,7 +137,7 @@ class Harness:
     pass
 
 for name in dir(Dialog):
-    if name.startswith('_') and name not in ('_read_fill_settings','_filled_regions','_point','_place_via','_get_fill_style','_refill','_copper_layers','_overlap_entries','_load_board_rules','_fillup_area','_tick','_set_phase','_end_progress','_perimeter_pass','_closed_copper_rings','_near_perimeter_via','_detach_via'):
+    if name.startswith('_') and name not in ('_read_fill_settings','_filled_regions','_point','_place_via','_get_fill_style','_refill','_copper_layers','_overlap_entries','_local_clearance','_base_margin','_load_board_rules','_fillup_area','_tick','_set_phase','_end_progress','_perimeter_pass','_closed_copper_rings','_near_perimeter_via','_detach_via'):
         continue
     value = getattr(Dialog,name)
     if callable(value):

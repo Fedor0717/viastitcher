@@ -507,6 +507,29 @@ class ViaStitcherDialog(viastitcher_gui):
 
         return True
 
+    def _local_clearance(self, item, kind):
+        """Clearance override set on the item or, for pads, its footprint."""
+        if kind not in ("pad", "track", "via"):
+            return 0
+        values = []
+        try:
+            netname = item.GetNetname()
+            netclass = self.board.GetDesignSettings().m_NetSettings.GetEffectiveNetClass(netname)
+            if netclass.HasClearance():
+                values.append(int(netclass.GetClearance()))
+        except (AttributeError, TypeError, ValueError, RuntimeError):
+            pass
+        try:
+            values.append(int(item.GetLocalClearance() or 0))
+        except (AttributeError, TypeError, ValueError):
+            pass
+        if kind == "pad":
+            try:
+                values.append(int(item.GetParentFootprint().GetLocalClearance() or 0))
+            except (AttributeError, TypeError, ValueError):
+                pass
+        return max(values or [0])
+
     def _overlap_entries(self):
         """Pre-digested view of ``self.overlappings`` for fast collision checks.
 
@@ -542,14 +565,32 @@ class ViaStitcherDialog(viastitcher_gui):
                 position.x if position else 0, position.y if position else 0,
                 _via_width(item) if kind == "via" else (item.GetWidth() if kind == "track" else 0),
                 item.GetDrillValue() if kind == "via" else 0,
-                frozenset(item.GetLayerSet().Seq()) if kind in ("pad", "rule") else None))
+                frozenset(item.GetLayerSet().Seq()) if kind in ("pad", "rule") else None,
+                self._local_clearance(item, kind)))
         self._overlap_cache = (source, entries, len(source))
         return entries
+
+    def _base_margin(self):
+        """Clearance every neighbour must keep: board/default minimum, raised to
+        the clearance of the stitching net's own net class."""
+        name = self.m_cbNet.GetStringSelection()
+        cache = getattr(self, "_margin_cache", None)
+        if cache is None or cache[0] != name:
+            margin = self.safe_margin
+            try:
+                netclass = self.board.GetDesignSettings().m_NetSettings.GetEffectiveNetClass(name)
+                if netclass.HasClearance():
+                    margin = max(margin, int(netclass.GetClearance()) + pcbnew.FromMM(0.01))
+            except (AttributeError, TypeError, ValueError, RuntimeError):
+                pass
+            cache = (name, margin)
+            self._margin_cache = cache
+        return cache[1]
 
     def CheckOverlap(self, via):
         """Check if via overlaps or interfere with other items on the board."""
 
-        safe_margin = self.safe_margin
+        safe_margin = self._base_margin()
         min_hole_dist = self.min_hole_dist
 
         # --- 0. Edge ccuts check (Edge.Cuts) ---
@@ -570,10 +611,12 @@ class ViaStitcherDialog(viastitcher_gui):
         via_width = _via_width(via)
         via_radius = via_width / 2
         via_layers = None
-        reach = via_radius + safe_margin
 
         for entry in self._overlap_entries():
-            kind, item, left, top, right, bottom, item_net, ix, iy, item_width, item_drill, layers = entry
+            kind, item, left, top, right, bottom, item_net, ix, iy, item_width, item_drill, layers, local = entry
+            # Items may carry their own (larger) clearance override.
+            margin = safe_margin if local <= safe_margin else local
+            reach = via_radius + margin
 
             if kind == "rule":
                 # Rule areas have outlines, not filled copper. Check the actual
@@ -599,7 +642,7 @@ class ViaStitcherDialog(viastitcher_gui):
                         or py + reach < top or py - reach > bottom):
                     continue
                 dist, _ = pnt2line(position, item.GetStart(), item.GetEnd())
-                if dist <= self.clearance + item_width // 2 + via_radius + safe_margin:
+                if dist <= self.clearance + item_width // 2 + via_radius + margin:
                     return True
             elif kind == "via":
                 if same_net:
@@ -620,7 +663,7 @@ class ViaStitcherDialog(viastitcher_gui):
                     via_layers = set(via.GetLayerSet().Seq())
                 common_layers = via_layers & layers
                 if common_layers:
-                    accuracy = int(via_width // 2 + safe_margin)
+                    accuracy = int(via_width // 2 + margin)
                     if any(item.HitTest(position, accuracy, layer) for layer in common_layers):
                         return True
 
