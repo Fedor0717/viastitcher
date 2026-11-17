@@ -841,7 +841,7 @@ class ViaStitcherDialog(viastitcher_gui):
         def place(point):
             # Several layers (and nearby rings) share one perimeter: keep the
             # contour rhythm instead of stacking a second row of vias.
-            if any(math.hypot(point[0] - x, point[1] - y) < step * 0.6
+            if any(math.hypot(point[0] - x, point[1] - y) < step * 0.9
                    for x, y in self.perimeter_vias):
                 return False
             if self._place_via(point):
@@ -858,7 +858,9 @@ class ViaStitcherDialog(viastitcher_gui):
         """True if a grid candidate is closer than the minimum spacing to a
         perimeter via (same normalized metric as the refill pass)."""
         step_x, step_y = self.fill_settings["pitch"]
-        limit = self.fill_settings["minimum"]
+        # Keep the interior grid a full pitch away from the contour row, so
+        # the edge is a single clean line rather than a double row.
+        limit = max(self.fill_settings["minimum"], 1.0)
         return any(math.hypot((position[0] - x) / step_x, (position[1] - y) / step_y) < limit
                    for x, y in self.perimeter_vias)
 

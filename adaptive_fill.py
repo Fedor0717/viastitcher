@@ -479,15 +479,19 @@ def walk_contour(ring, step, inset, inside, try_place, slide=None, window=24,
         return None
 
     placed = 0
+    preferred = 0
     first = None
     s = 0.0
     limit = total
     while s < limit:
         success = False
-        for extra in extra_insets:
-            point = candidate_at(s, inset + extra)
+        # Start from the offset that worked last so a stretch of the edge
+        # stays on one straight line instead of jogging back and forth.
+        for index in [preferred] + [i for i in range(len(extra_insets)) if i != preferred]:
+            point = candidate_at(s, inset + extra_insets[index])
             if point is not None and try_place(point):
                 success = True
+                preferred = index
                 break
         if success:
             placed += 1

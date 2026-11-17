@@ -83,12 +83,12 @@ Enable **Perimeter pass first, then fill** to run the fill in two stages:
    plus the optional **Perimeter inset**. A blocked spot makes the walk slide
    forward, and a refused via is retried slightly deeper inside, so one obstacle
    leaves a short gap instead of disturbing the whole edge. Vias from different
-   layers keep at least 60% of the step apart; the last via keeps about one step
+   layers keep at least 90% of the step apart; the last via keeps about one step
    from the first. `0` follows every notch of the fill.
 2. **Interior fill.** The selected style (Standard, Stagger, Randomize) and, if
    enabled, the island/gap refill then run with their usual rules. Grid
-   candidates closer to a perimeter via than the minimum spacing percentage
-   (default 80% of the grid pitch, normalized like the refill pass) are skipped.
+   candidates closer than one grid pitch to a perimeter via (normalized like the
+   refill pass) are skipped, so the contour stays a single line.
 
 All vias go through the same collision and copper-connection checks as the
 regular grid, so contour sites blocked by pads, tracks or keepouts are skipped.
