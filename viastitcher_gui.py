@@ -220,7 +220,7 @@ class viastitcher_gui ( wx.Dialog ):
 
 		self.m_txtPerimeterCutout = wx.TextCtrl( self, wx.ID_ANY, _(u"5"), wx.DefaultPosition, wx.DefaultSize, 0 )
 		self.m_txtPerimeterCutout.Enable( False )
-		self.m_txtPerimeterCutout.SetToolTip( _(u"Contours are also walked around cut-outs (mounting holes, large pads) at least this big. 0 = walk around every cut-out.") )
+		self.m_txtPerimeterCutout.SetToolTip( _(u"Gaps and cut-outs narrower than this (pad and track clearances) are bridged; the contour only follows larger ones such as mounting holes. 0 = follow every notch.") )
 		self.m_txtPerimeterCutout.SetMinSize( wx.Size( 120,-1 ) )
 
 		fgPerimeter.Add( self.m_txtPerimeterCutout, 0, wx.ALL|wx.EXPAND, 5 )

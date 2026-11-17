@@ -15,7 +15,7 @@ from .viastitcher_gui import viastitcher_gui
 from .localization import _
 from .adaptive_fill import (Region, ViaIndex, refill, validate_settings,
                             capsule_section, perimeter_points, walk_contour,
-                            oriented_ring, ring_is_large)
+                            oriented_ring, point_in_ring)
 
 numpy_available = False
 try:
@@ -223,8 +223,17 @@ class ViaStitcherDialog(viastitcher_gui):
             return int(value) if isinstance(value, (int, float)) and value > 0 \
                 else pcbnew.FromMM(fallback_mm)
 
-        # Minimum copper clearance: spacing kept to foreign tracks and vias.
+        # Copper clearance kept to foreign pads, tracks and vias: the larger of
+        # the board minimum and the default net class clearance, plus 10 um so
+        # a via flush against the limit survives rounding in DRC.
         self.safe_margin = rule("m_MinClearance", 0.35)
+        try:
+            default_class = ds.m_NetSettings.GetDefaultNetclass()
+            class_clearance = default_class.GetClearance() if default_class.HasClearance() else 0
+            self.safe_margin = max(self.safe_margin, int(class_clearance or 0))
+        except (AttributeError, TypeError, RuntimeError):
+            pass
+        self.safe_margin += pcbnew.FromMM(0.01)
         # Hole-to-hole: minimum wall between drills of neighbouring vias.
         self.min_hole_dist = rule("m_HoleToHoleMin", 0.5)
         # Copper-to-edge: minimum distance from copper to Edge.Cuts.
@@ -776,37 +785,73 @@ class ViaStitcherDialog(viastitcher_gui):
         self.overlappings.append(via)
         return True
 
-    def _perimeter_pass(self):
-        """Walk the contours of every filled-copper island and place vias.
+    def _closed_copper_rings(self, min_gap):
+        """Smoothed outlines of the filled copper: [(ring, inside_predicate)].
 
-        Outer outlines go first, then only large compact cut-outs (mounting
-        holes, big pads); small pads and tracks are not walked. All
-        rings are walked in the chosen direction (clockwise or
+        The raw filled outline is useless as a perimeter: every pad and track
+        clearance is a notch in it, so walking it packs vias around each
+        obstacle. Closing the copper (grow, then shrink, by half of ``min_gap``)
+        bridges every gap narrower than ``min_gap``; what remains is the real
+        zone boundary plus large cut-outs such as mounting holes.
+        """
+        radius = int(min_gap / 2)
+        error = max(1, int(pcbnew.FromMM(0.01)))
+        rings = []
+
+        def points(chain):
+            return [(chain.CPoint(i).x, chain.CPoint(i).y) for i in range(chain.PointCount())]
+
+        for layer in self.area.GetLayerSet().Seq():
+            polygons = pcbnew.SHAPE_POLY_SET(self.area.GetFilledPolysList(layer))
+            if polygons.OutlineCount() == 0:
+                continue
+            if radius > 0:
+                polygons.Inflate(radius, pcbnew.CORNER_STRATEGY_ROUND_ALL_CORNERS, error)
+                polygons.Deflate(radius, pcbnew.CORNER_STRATEGY_ROUND_ALL_CORNERS, error)
+            for i in range(polygons.OutlineCount()):
+                outer = points(polygons.COutline(i))
+                holes = [points(polygons.CHole(i, j)) for j in range(polygons.HoleCount(i))]
+                if len(outer) < 3:
+                    continue
+
+                def inside(point, outer=outer, holes=holes):
+                    return point_in_ring(point, outer) and not any(
+                        len(h) >= 3 and point_in_ring(point, h) for h in holes)
+                rings.append((outer, inside))
+                rings.extend((h, inside) for h in holes if len(h) >= 3)
+        return rings
+
+    def _perimeter_pass(self):
+        """Place vias along the smoothed copper boundary of the zone.
+
+        All rings are walked in the chosen direction (clockwise or
         counter-clockwise on screen). A blocked spot makes the walk slide
-        forward instead of leaving a hole in the rhythm. Placed vias are
+        forward instead of leaving a gap in the rhythm. Placed vias are
         remembered so the grid pass can keep its spacing from them.
         """
         settings = self.fill_settings
         step = settings["perimeter_step"]
         shift = settings["diameter"] / 2 + self.clearance + settings["perimeter_inset"]
         clockwise = settings["perimeter_clockwise"]
-        min_cutout = settings["perimeter_min_cutout"]
         count = 0
+        # Retry a refused spot slightly deeper inside before sliding on.
+        extras = (0, pcbnew.FromMM(0.1), pcbnew.FromMM(0.2),
+                  pcbnew.FromMM(0.35), pcbnew.FromMM(0.5))
 
         def place(point):
+            # Several layers (and nearby rings) share one perimeter: keep the
+            # contour rhythm instead of stacking a second row of vias.
+            if any(math.hypot(point[0] - x, point[1] - y) < step * 0.6
+                   for x, y in self.perimeter_vias):
+                return False
             if self._place_via(point):
                 self.perimeter_vias.append((int(point[0]), int(point[1])))
                 return True
             return False
 
-        for region in self.fill_regions:
-            def inside(point, layer=region.layer):
-                return self.area.HitTestFilledArea(layer, self._point(point), 0)
-            rings = [region.outline] + [hole for hole in region.holes
-                                         if len(hole) >= 3 and ring_is_large(hole, min_cutout)]
-            for ring in rings:
-                count += walk_contour(oriented_ring(ring, clockwise), step, shift,
-                                      inside, place)
+        for ring, inside in self._closed_copper_rings(settings["perimeter_min_cutout"]):
+            count += walk_contour(oriented_ring(ring, clockwise), step, shift, inside, place,
+                                  extra_insets=extras)
         return count
 
     def _near_perimeter_via(self, position):

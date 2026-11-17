@@ -425,7 +425,8 @@ def oriented_ring(ring, clockwise):
     return list(ring) if is_clockwise == clockwise else list(reversed(ring))
 
 
-def walk_contour(ring, step, inset, inside, try_place, slide=None, window=24):
+def walk_contour(ring, step, inset, inside, try_place, slide=None, window=24,
+                 extra_insets=(0,)):
     """Place vias along a closed contour, sliding past blocked spots.
 
     Samples start at the first usable arc position. After a successful
@@ -434,6 +435,11 @@ def walk_contour(ring, step, inset, inside, try_place, slide=None, window=24):
     until something can be placed, so a single obstacle leaves a short gap
     instead of breaking the rhythm of the whole edge. The walk stops early
     enough that the last via keeps about ``step`` from the first one.
+
+    ``extra_insets`` lists additional inward offsets tried in order at one
+    arc position before sliding on: a via refused right at the edge (board
+    edge clearance, copper that stops short on another layer) may fit a little
+    deeper inside.
 
     ``try_place(point)`` must return True when a via was placed. Returns the
     number of vias placed.
@@ -453,7 +459,7 @@ def walk_contour(ring, step, inset, inside, try_place, slide=None, window=24):
 
     import bisect
 
-    def candidate_at(s):
+    def candidate_at(s, inset):
         i = min(max(bisect.bisect_right(cumulative, s) - 1, 0), n - 1)
         while i < n - 1 and lengths[i] == 0:
             i += 1
@@ -477,8 +483,13 @@ def walk_contour(ring, step, inset, inside, try_place, slide=None, window=24):
     s = 0.0
     limit = total
     while s < limit:
-        point = candidate_at(s)
-        if point is not None and try_place(point):
+        success = False
+        for extra in extra_insets:
+            point = candidate_at(s, inset + extra)
+            if point is not None and try_place(point):
+                success = True
+                break
+        if success:
             placed += 1
             if first is None:
                 first = s
@@ -487,18 +498,3 @@ def walk_contour(ring, step, inset, inside, try_place, slide=None, window=24):
         else:
             s += slide
     return placed
-
-
-def ring_is_large(ring, min_dimension, min_fill=0.4):
-    """True for compact cut-outs at least ``min_dimension`` across.
-
-    Round or square keep-out cut-outs (mounting holes, big pads) pass; thin
-    track-shaped cut-outs are rejected even when their bounding box is large,
-    because their area fills only a small part of the box.
-    """
-    xs, ys = zip(*ring)
-    width, height = max(xs) - min(xs), max(ys) - min(ys)
-    if min(width, height) < min_dimension:
-        return False
-    box = width * height
-    return box > 0 and abs(ring_area_sign(ring)) / box >= min_fill

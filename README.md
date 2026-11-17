@@ -74,14 +74,17 @@ Use **Clear** to remove matching vias from the selected zone. With **Clear only 
 
 Enable **Perimeter pass first, then fill** to run the fill in two stages:
 
-1. **Contour pass.** The plugin walks along every contour of the filled copper
-   (outer outlines first, then only large compact cut-outs such as mounting holes,
-   on each layer; **Min. cut-out size**, default 5 mm, `0` walks every cut-out) and places a via every
-   **Perimeter step**. The walk goes clockwise or counterclockwise (**Perimeter direction**). A
-   blocked spot makes it slide forward until a via fits, so one obstacle leaves a
-   short gap instead of disturbing the whole edge; the last via keeps about one
-   step from the first. Each via is shifted inward from the copper edge by
-   its radius plus the clearance plus the optional **Perimeter inset**.
+1. **Contour pass.** The plugin takes the zone's filled copper on each layer
+   and bridges every gap and notch narrower than **Min. cut-out size** (default
+   5 mm; this removes the clearances around pads and tracks), so what remains is
+   the real zone boundary plus large cut-outs such as mounting holes. It walks
+   that contour clockwise or counterclockwise (**Perimeter direction**) and places
+   a via every **Perimeter step**, moved inward by the via radius plus clearance
+   plus the optional **Perimeter inset**. A blocked spot makes the walk slide
+   forward, and a refused via is retried slightly deeper inside, so one obstacle
+   leaves a short gap instead of disturbing the whole edge. Vias from different
+   layers keep at least 60% of the step apart; the last via keeps about one step
+   from the first. `0` follows every notch of the fill.
 2. **Interior fill.** The selected style (Standard, Stagger, Randomize) and, if
    enabled, the island/gap refill then run with their usual rules. Grid
    candidates closer to a perimeter via than the minimum spacing percentage
