@@ -98,6 +98,12 @@ and the island refill are not run.
 The option, step and inset are saved per zone (`PerimeterFirst`, `PerimeterStep`,
 `PerimeterInset`). The pass needs filled copper polygons (fill the zone first).
 
+Example: a round board with a GND zone. The vias follow the zone contour in
+a single line and bridge the clearance notches around pads, with the
+interior filled by the grid.
+
+![Perimeter pass example](pictures/viastitcher_perimeter_example.png?raw=true "Perimeter pass example")
+
 ## Optional island and gap refill
 
 Enable **Refill islands and gaps** to run a second pass after the selected grid
