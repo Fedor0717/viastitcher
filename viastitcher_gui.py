@@ -229,6 +229,30 @@ class viastitcher_gui ( wx.Dialog ):
 
 		bSizer1.Add( fgPerimeter, 0, wx.ALL|wx.EXPAND, 5 )
 
+		self.m_chkFillGaps = wx.CheckBox( self, wx.ID_ANY, _(u"Fill remaining gaps (after the grid)"), wx.DefaultPosition, wx.DefaultSize, 0 )
+		self.m_chkFillGaps.SetValue(True)
+		self.m_chkFillGaps.SetToolTip( _(u"Extra stage: add vias wherever filled copper is farther than the distance below from every via of the net and a legal position exists.") )
+
+		bSizer1.Add( self.m_chkFillGaps, 0, wx.ALL|wx.EXPAND, 5 )
+
+		fgGaps = wx.FlexGridSizer( 0, 2, 0, 0 )
+		fgGaps.AddGrowableCol( 1 )
+		fgGaps.SetFlexibleDirection( wx.BOTH )
+		fgGaps.SetNonFlexibleGrowMode( wx.FLEX_GROWMODE_SPECIFIED )
+
+		self.m_lblGapDistance = wx.StaticText( self, wx.ID_ANY, _(u"Max. distance to nearest via"), wx.DefaultPosition, wx.DefaultSize, 0 )
+		self.m_lblGapDistance.Wrap( -1 )
+
+		fgGaps.Add( self.m_lblGapDistance, 0, wx.ALL|wx.EXPAND, 5 )
+
+		self.m_txtGapDistance = wx.TextCtrl( self, wx.ID_ANY, _(u"3"), wx.DefaultPosition, wx.DefaultSize, 0 )
+		self.m_txtGapDistance.SetToolTip( _(u"Copper spots farther than this from any via of the net get an extra via.") )
+		self.m_txtGapDistance.SetMinSize( wx.Size( 120,-1 ) )
+
+		fgGaps.Add( self.m_txtGapDistance, 0, wx.ALL|wx.EXPAND, 5 )
+
+		bSizer1.Add( fgGaps, 0, wx.ALL|wx.EXPAND, 5 )
+
 		self.m_chkAdaptiveFill = wx.CheckBox( self, wx.ID_ANY, _(u"Refill islands and gaps"), wx.DefaultPosition, wx.DefaultSize, 0 )
 		self.m_chkAdaptiveFill.SetToolTip( _(u"After the grid pass, try nearby positions in unserved copper islands and gaps.") )
 

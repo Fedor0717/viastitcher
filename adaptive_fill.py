@@ -506,3 +506,44 @@ def walk_contour(ring, step, inset, inside, try_place, slide=None, window=24,
         else:
             s += slide
     return placed
+
+
+def fill_gaps(candidates, vias, limit, try_place, progress=None):
+    """Add vias where copper is farther than ``limit`` from every via.
+
+    ``candidates`` are fine-grid positions on copper, ``vias`` the existing
+    same-net via centres. Candidates are tried farthest-from-a-via first, so
+    the widest empty areas are served before narrow ones. A position is
+    skipped as soon as a via (old or new) lies within ``limit`` of it, and
+    ``try_place(point)`` decides whether it can really be placed.
+    Returns the number of vias placed.
+    """
+    cell = max(1.0, limit)
+    grid = {}
+
+    def add(point):
+        grid.setdefault((int(point[0] // cell), int(point[1] // cell)), []).append(point)
+
+    def nearest(point):
+        cx, cy = int(point[0] // cell), int(point[1] // cell)
+        best = math.inf
+        for dx in (-1, 0, 1):
+            for dy in (-1, 0, 1):
+                for x, y in grid.get((cx + dx, cy + dy), ()):
+                    best = min(best, math.hypot(point[0] - x, point[1] - y))
+        return best
+
+    for via in vias:
+        add(via)
+    # Distances beyond the 3x3 cell neighbourhood are all >= limit anyway.
+    scored = sorted(((nearest(p), p) for p in candidates), key=lambda item: -item[0])
+    placed = 0
+    for index, (distance, point) in enumerate(scored):
+        if progress is not None:
+            progress(index / max(1, len(scored)))
+        if distance < limit or nearest(point) < limit:
+            continue
+        if try_place(point):
+            add(point)
+            placed += 1
+    return placed

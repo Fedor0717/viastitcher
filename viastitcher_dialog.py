@@ -15,7 +15,7 @@ import math
 from .viastitcher_gui import viastitcher_gui
 from .localization import _
 from .adaptive_fill import (Region, ViaIndex, refill, validate_settings,
-                            capsule_section, perimeter_points, walk_contour,
+                            capsule_section, perimeter_points, walk_contour, fill_gaps,
                             oriented_ring, point_in_ring)
 
 numpy_available = False
@@ -200,6 +200,11 @@ class ViaStitcherDialog(viastitcher_gui):
         self.m_cbPerimeterDirection.SetSelection(
             1 if defaults.get("PerimeterDirection", "Clockwise") == "Counterclockwise" else 0)
         self.m_chkPerimeterOnly.SetValue(defaults.get("PerimeterOnly", False))
+        self.m_chkFillGaps.SetValue(defaults.get("FillGaps", True))
+        self.m_txtGapDistance.SetValue(str(defaults.get(
+            "GapDistance", "%g" % round(self.ToUserUnit(pcbnew.FromMM(3)), 3))))
+        self.m_chkFillGaps.Bind(wx.EVT_CHECKBOX, self.onGapsChanged)
+        self.onGapsChanged()
         self.m_chkPerimeter.Bind(wx.EVT_CHECKBOX, self.onPerimeterChanged)
         self.onPerimeterChanged()
 
@@ -717,7 +722,10 @@ class ViaStitcherDialog(viastitcher_gui):
             zones = [zone for zone in self.board.Zones() if zone.GetNetCode() == netcode]
             cache = (netcode, [(zone, set(zone.GetLayerSet().Seq())) for zone in zones])
             self._zone_cache = cache
-        required = len(layers) if self.m_chkAllCopperLayers.GetValue() else 2
+        # The gap stage relaxes "all layers" to the outer pair: it only
+        # serves places where the strict grid could not place a via.
+        required = (len(layers) if self.m_chkAllCopperLayers.GetValue()
+                    and not getattr(self, "_relaxed_layers", False) else 2)
         by_layer = [(layer, [zone for zone, zone_layers in cache[1] if layer in zone_layers])
                     for layer in layers]
         # Reject missing layers before spending boundary samples on other layers.
@@ -801,6 +809,9 @@ class ViaStitcherDialog(viastitcher_gui):
         self.m_txtPerimeterCutout.Enable(enabled)
         self.m_chkPerimeterOnly.Enable(enabled)
 
+    def onGapsChanged(self, event=None):
+        self.m_txtGapDistance.Enable(self.m_chkFillGaps.GetValue())
+
     def _read_fill_settings(self):
         """Validate everything before assigning a zone name or writing config."""
         def number(control):
@@ -821,8 +832,13 @@ class ViaStitcherDialog(viastitcher_gui):
             "perimeter": self.m_chkPerimeter.GetValue(),
             "perimeter_only": self.m_chkPerimeter.GetValue() and self.m_chkPerimeterOnly.GetValue(),
             "perimeter_clockwise": self.m_cbPerimeterDirection.GetSelection() == 0,
+            "gaps": self.m_chkFillGaps.GetValue(),
         }
         settings = self.fill_settings
+        if settings["gaps"]:
+            settings["gap_distance"] = self.FromUserUnit(number(self.m_txtGapDistance))
+            if settings["gap_distance"] <= settings["diameter"]:
+                raise ValueError("Invalid gap distance")
         if settings["perimeter"]:
             settings["perimeter_step"] = self.FromUserUnit(number(self.m_txtPerimeterStep))
             settings["perimeter_inset"] = self.FromUserUnit(number(self.m_txtPerimeterInset))
@@ -1018,6 +1034,52 @@ class ViaStitcherDialog(viastitcher_gui):
             done += length
         return count
 
+    def _gap_pass(self):
+        """Stage after the grid: put vias into copper areas that stayed empty.
+
+        With "all layers" required, the grid may leave large areas empty; here
+        the requirement drops to the outer layers F.Cu and B.Cu (plus one more
+        layer if the zone has them), never below the strict pad-on-copper rule.
+        Wherever filled copper lies farther than the gap distance from every
+        same-net via, the widest such spot is tried first with the usual
+        placement rules, so only legal positions are used.
+        """
+        settings = self.fill_settings
+        limit = settings["gap_distance"]
+        netcode = self.board.GetNetcodeFromNetname(self.m_cbNet.GetStringSelection())
+        self._set_phase(_("Gap fill: preparing positions..."), new_stage=True)
+        vias = []
+        for item in self.board.GetTracks():
+            if isinstance(item, pcbnew.PCB_VIA) and item.GetNetCode() == netcode:
+                p = item.GetPosition()
+                vias.append((p.x, p.y))
+        bbox = self.area.GetBoundingBox()
+        # Fine candidate grid: dense enough to find tight spots between
+        # obstacles, coarse enough to stay fast.
+        fine = max(pcbnew.FromMM(0.3), settings["diameter"] / 2, limit / 8)
+        layers = list(self.area.GetLayerSet().Seq())
+        candidates = []
+        y = bbox.GetTop()
+        while y <= bbox.GetBottom():
+            x = bbox.GetLeft()
+            while x <= bbox.GetRight():
+                point = self._point((x, y))
+                if any(self.area.HitTestFilledArea(layer, point, 0) for layer in layers):
+                    candidates.append((x, y))
+                x += fine
+            y += fine
+            self._tick()
+        self._set_phase(_("Gap fill: {vias} vias placed in total"), 0.0)
+
+        def report(fraction):
+            self._fraction = fraction
+            self._tick()
+        self._relaxed_layers = True
+        try:
+            return fill_gaps(candidates, vias, limit, self._place_via, progress=report)
+        finally:
+            self._relaxed_layers = False
+
     def _near_perimeter_via(self, position):
         """True if a grid candidate is closer than the minimum spacing to a
         perimeter via (same normalized metric as the refill pass)."""
@@ -1097,7 +1159,7 @@ class ViaStitcherDialog(viastitcher_gui):
         self._stage_no = 0
         settings = self.fill_settings
         self._stage_total = ((1 if settings["perimeter"] else 0)
-                             + (0 if settings["perimeter_only"] else 1))
+                             + (0 if settings["perimeter_only"] else 1 + (1 if settings["gaps"] else 0)))
         self._status = _("Starting...")
         self._fraction = None
         self._progress = _Progress(self)
@@ -1198,14 +1260,19 @@ class ViaStitcherDialog(viastitcher_gui):
             if self._place_via((xp, yp)):
                 viacount += 1
 
+        gap_count = self._gap_pass() if settings["gaps"] else 0
+        viacount += gap_count
         self._end_progress()
-        if settings["perimeter"] and not settings["adaptive"]:
+        if gap_count and not settings["adaptive"]:
+            wx.MessageBox(_("Perimeter vias: {perimeter}\nGrid vias: {grid}\nGap vias: {gaps}").format(
+                perimeter=perimeter_count, grid=viacount - perimeter_count - gap_count, gaps=gap_count))
+        elif settings["perimeter"] and not settings["adaptive"]:
             wx.MessageBox(_("Perimeter vias: {perimeter}\nGrid vias: {grid}").format(
                 perimeter=perimeter_count, grid=viacount - perimeter_count))
         elif settings["adaptive"]:
             result = self._refill((x_start, y_start), stagger)
-            message = _("Grid vias: {grid}\nAdditional vias: {extra}\nUnserved copper islands (per layer): {unserved}").format(
-                grid=viacount - perimeter_count, extra=result.added, unserved=result.unserved)
+            message = (_("Gap vias: {gaps}\n").format(gaps=gap_count) if gap_count else "") + _("Grid vias: {grid}\nAdditional vias: {extra}\nUnserved copper islands (per layer): {unserved}").format(
+                grid=viacount - perimeter_count - gap_count, extra=result.added, unserved=result.unserved)
             if result.limited:
                 message += "\n" + _("Search limit reached. Partial results kept; some areas may remain unfilled.")
             if result.cancelled:
@@ -1263,6 +1330,8 @@ class ViaStitcherDialog(viastitcher_gui):
             "PerimeterStep": self.m_txtPerimeterStep.GetValue(),
             "PerimeterInset": self.m_txtPerimeterInset.GetValue(),
             "PerimeterOnly": self.m_chkPerimeterOnly.GetValue(),
+            "FillGaps": self.m_chkFillGaps.GetValue(),
+            "GapDistance": self.m_txtGapDistance.GetValue(),
             "PerimeterMinCutout": self.m_txtPerimeterCutout.GetValue(),
             "PerimeterDirection": ("Clockwise" if self.m_cbPerimeterDirection.GetSelection() == 0
                                    else "Counterclockwise"),

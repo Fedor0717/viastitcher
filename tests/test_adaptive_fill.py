@@ -286,5 +286,30 @@ class WalkContourTests(unittest.TestCase):
         self.assertEqual(cw, list(reversed(ccw)))
 
 
+
+class FillGapsTests(unittest.TestCase):
+    def test_gap_stage_fills_empty_areas_only(self):
+        from adaptive_fill import fill_gaps
+        candidates = [(x, y) for x in range(0, 101, 5) for y in range(0, 101, 5)]
+        vias = [(0, 0)]
+        placed = []
+        def ok(p):
+            placed.append(p)
+            return True
+        count = fill_gaps(candidates, vias, 40, ok)
+        self.assertEqual(count, len(placed))
+        points = vias + placed
+        for i, a in enumerate(points):
+            for b in points[i + 1:]:
+                self.assertGreaterEqual(((a[0]-b[0])**2 + (a[1]-b[1])**2) ** .5, 40)
+        # every candidate is now within the limit of some via, or was refused
+        for c in candidates:
+            self.assertLess(min(((c[0]-p[0])**2 + (c[1]-p[1])**2) ** .5 for p in points), 40)
+
+    def test_refused_positions_are_skipped(self):
+        from adaptive_fill import fill_gaps
+        self.assertEqual(fill_gaps([(100, 100)], [(0, 0)], 40, lambda p: False), 0)
+
+
 if __name__ == '__main__':
     unittest.main()

@@ -137,7 +137,7 @@ class Harness:
     pass
 
 for name in dir(Dialog):
-    if name.startswith('_') and name not in ('_read_fill_settings','_filled_regions','_point','_place_via','_get_fill_style','_refill','_copper_layers','_overlap_entries','_local_clearance','_base_margin','_load_board_rules','_fillup_area','_tick','_set_phase','_end_progress','_perimeter_pass','_closed_copper_rings','_near_perimeter_via','_detach_via'):
+    if name.startswith('_') and name not in ('_read_fill_settings','_filled_regions','_point','_place_via','_get_fill_style','_refill','_copper_layers','_overlap_entries','_local_clearance','_base_margin','_load_board_rules','_fillup_area','_tick','_set_phase','_end_progress','_perimeter_pass','_closed_copper_rings','_near_perimeter_via','_detach_via','_gap_pass'):
         continue
     value = getattr(Dialog,name)
     if callable(value):
@@ -159,7 +159,7 @@ def harness(board, zone, adaptive=False, style=0):
                     m_chkAllCopperLayers=True,m_cbFillStyle=style,m_chkAdaptiveFill=adaptive,
                     m_txtMinSpacing='80',m_txtMaxSpacing='150',m_chkClearOwn=True,
                     m_chkPerimeter=False,m_chkPerimeterOnly=False,m_txtPerimeterStep='4',
-                    m_txtPerimeterInset='0',m_txtPerimeterCutout='5',m_cbPerimeterDirection=0)
+                    m_txtPerimeterInset='0',m_txtPerimeterCutout='5',m_cbPerimeterDirection=0,m_chkFillGaps=False,m_txtGapDistance='3')
     for name,value in controls.items(): setattr(h,name,Control(value))
     h._load_board_rules()
     h._read_fill_settings()

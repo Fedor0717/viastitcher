@@ -259,6 +259,15 @@ When a value is not exposed by the KiCad version, the earlier constants
 (0.35 mm, 0.5 mm, 0.5 mm) are used. Perimeter vias can therefore sit as close
 to the board edge as the board's own rules allow.
 
+## Gap-fill stage
+
+After the grid (and the optional refill) an extra stage, *Fill remaining gaps*,
+looks for filled copper that is farther than *Max. distance to nearest via*
+from every via of the net, widest empty spot first, and places a via there if
+the usual rules allow it (clearances, keep-outs, pad fully on copper on F.Cu and
+B.Cu). When "require copper on all layers" is on, this stage only requires the
+outer layers, so it serves places where the strict grid found no room.
+
 ## Progress and speed
 
 While vias are placed a cancellable progress window shows "Stage 1 of 2:
