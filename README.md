@@ -190,8 +190,8 @@ Some features still to code:
 - [x] Match user units (mm/inches).
 - [x] Add clear area function.
 - [ ] Draw a better UI (if anyone is willing to contribute please read the following section).
-- [x] Collision between new vias and underlying objects: 
-   - [x] tracks, 
+- [x] Collision between new vias and underlying objects:
+   - [x] tracks,
    - [x] zones,
    - [x] pads,
    - [x] footprint zones,
@@ -267,7 +267,7 @@ to the board edge as the board's own rules allow.
 
 ## Gap-fill stage
 
-After the grid (and the optional refill) an extra stage, *Fill remaining gaps*,
+After the grid and before any adaptive refill, *Fill remaining gaps*
 looks for filled copper that is farther than *Max. distance to nearest via*
 from every via of the net, widest empty spot first, and places a via there if
 the usual rules allow it (clearances, keep-outs, pad fully on copper on F.Cu and

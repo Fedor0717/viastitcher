@@ -316,8 +316,7 @@ class ViaStitcherDialog(viastitcher_gui):
 
         # Rule areas are independent of net and zone name. Keep all of them:
         # a via's copper can cross an outline even when its center cannot.
-        for zone in self.board.Zones():
-            self.overlappings.append(zone)
+        self.overlap_zones = list(self.board.Zones())
 
         for item in tracks:
             if (type(item) is pcbnew.PCB_VIA) and (
@@ -332,8 +331,7 @@ class ViaStitcherDialog(viastitcher_gui):
                 for pad in item.Pads():
                     self.overlappings.append(pad)
             # Footprint rule areas may extend beyond the footprint's body.
-            for zone in item.Zones():
-                self.overlappings.append(zone)
+            self.overlap_zones.extend(item.Zones())
 
     def GetAreaConfig(self):
         """Check selected area (if any) and verify if it is a valid container for vias.
@@ -546,14 +544,7 @@ class ViaStitcherDialog(viastitcher_gui):
             cache = (self.overlappings, [], 0)
         source, entries, done = cache
         for item in source[done:]:
-            name = type(item).__name__
-            if name in ("ZONE", "FP_ZONE", "PCB_ZONE", "ZONE_CONTAINER"):
-                is_rule_area = (item.GetIsRuleArea() if hasattr(item, "GetIsRuleArea")
-                                else item.GetIsKeepout())
-                if not (is_rule_area and item.GetDoNotAllowVias()):
-                    continue
-                kind = "rule"
-            elif type(item) is pcbnew.PAD:
+            if type(item) is pcbnew.PAD:
                 kind = "pad"
             elif type(item) is pcbnew.PCB_VIA:
                 kind = "via"
@@ -569,7 +560,7 @@ class ViaStitcherDialog(viastitcher_gui):
                 position.x if position else 0, position.y if position else 0,
                 _via_width(item) if kind == "via" else (item.GetWidth() if kind == "track" else 0),
                 item.GetDrillValue() if kind == "via" else 0,
-                frozenset(item.GetLayerSet().Seq()) if kind in ("pad", "rule") else None,
+                frozenset(item.GetLayerSet().Seq()) if kind == "pad" else None,
                 self._local_clearance(item, kind)))
         self._overlap_cache = (source, entries, len(source))
         return entries
@@ -616,26 +607,30 @@ class ViaStitcherDialog(viastitcher_gui):
         via_radius = via_width / 2
         via_layers = None
 
+        # Zone restrictions and outlines can change after gathering board items.
+        for zone in self.overlap_zones:
+            is_rule_area = (zone.GetIsRuleArea() if hasattr(zone, "GetIsRuleArea")
+                            else zone.GetIsKeepout())
+            if not (is_rule_area and zone.GetDoNotAllowVias()):
+                continue
+            box = zone.GetBoundingBox()
+            if (px + via_radius < box.GetLeft() or px - via_radius > box.GetRight()
+                    or py + via_radius < box.GetTop() or py - via_radius > box.GetBottom()):
+                continue
+            if via_layers is None:
+                via_layers = set(via.GetLayerSet().Seq())
+            common_layers = [layer for layer in via_layers.intersection(zone.GetLayerSet().Seq())
+                             if pcbnew.IsCopperLayer(layer)]
+            if common_layers:
+                radius = int(math.ceil(max(_via_width(via, layer) for layer in common_layers) / 2))
+                if zone.Outline().Collide(position, radius):
+                    return True
+
         for entry in self._overlap_entries():
             kind, item, left, top, right, bottom, item_net, ix, iy, item_width, item_drill, layers, local = entry
             # Items may carry their own (larger) clearance override.
             margin = safe_margin if local <= safe_margin else local
             reach = via_radius + margin
-
-            if kind == "rule":
-                # Rule areas have outlines, not filled copper. Check the actual
-                # via layer span and copper radius before ignoring zones.
-                if (px < left - via_radius or px > right + via_radius
-                        or py < top - via_radius or py > bottom + via_radius):
-                    continue
-                common_layers = [layer for layer in set(via.GetLayerSet().Seq()) & layers
-                                 if pcbnew.IsCopperLayer(layer)]
-                if common_layers:
-                    radius = int(math.ceil(max(_via_width(via, layer)
-                                               for layer in common_layers) / 2))
-                    if item.Outline().Collide(position, radius):
-                        return True
-                continue
 
             same_net = item_net == netcode
             if kind == "track":
